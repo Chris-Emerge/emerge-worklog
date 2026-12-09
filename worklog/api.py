@@ -1,0 +1,284 @@
+"""Methods the UI calls (exposed to JavaScript by pywebview).
+
+Every method returns plain JSON-able data. Errors come back as
+{"error": "..."} so the UI can show them instead of crashing.
+"""
+from __future__ import annotations
+
+import copy
+import functools
+import os
+import subprocess
+import traceback
+from datetime import date, datetime
+from pathlib import Path
+
+from . import core, export, importer
+from .storage import Store
+
+
+def _safe(fn):
+    @functools.wraps(fn)
+    def wrapper(*a, **kw):
+        try:
+            return fn(*a, **kw)
+        except ValueError as ex:
+            return {"error": str(ex)}
+        except Exception as ex:  # surface anything unexpected to the UI
+            traceback.print_exc()
+            return {"error": f"Unexpected error: {ex}"}
+    return wrapper
+
+
+class Api:
+    def __init__(self, store: Store | None = None):
+        self._store = store or Store()
+        self._window = None
+
+    def _bind(self, window):
+        self._window = window
+
+    # ------------------------------------------------------------- state --
+    @property
+    def _s(self):
+        return self._store.settings
+
+    @_safe
+    def bootstrap(self):
+        today = date.today()
+        months = self._store.months()
+        cur = today.strftime("%Y-%m")
+        return {"settings": self._s, "months": months, "month": cur,
+                "today": today.isoformat(), "locations": core.all_locations(self._s),
+                "data_dir": str(self._store.root)}
+
+    @_safe
+    def month_view(self, month: str):
+        entries = self._store.month_entries(month)
+        calc = core.compute_month(entries, self._s, month)
+        rows = []
+        for r in calc["rows"]:
+            e = r["entry"]
+            rows.append({
+                "entry": e, "sheet_row": r["sheet_row"],
+                "travel": core.fmt_hours(r["travel"]), "work": core.fmt_hours(r["work"]),
+                "warnings": core.entry_warnings(e, self._s, month, entries),
+            })
+        sheet_warn = core.month_warnings(entries, self._s)
+        return {
+            "month": month, "title": core.month_title(month), "rows": rows,
+            "totals": {
+                "miles": calc["miles"], "dollars": calc["dollars"], "rate": calc["rate"],
+                "travel": core.fmt_hours(calc["travel"]), "work": core.fmt_hours(calc["work"]),
+                "grand": core.fmt_hours(calc["grand"]), "days": calc["days"],
+                "avg": core.fmt_hours(calc["avg"]) if calc["avg"] is not None else "#DIV/0!",
+            },
+            "sheet_warnings": sheet_warn,
+            "warning_count": sum(len(r["warnings"]) for r in rows) + len(sheet_warn),
+            "preview": self._preview(entries, month, calc),
+            "layout": core.layout(calc["days"]),
+            "filename": core.export_filename(self._s, month),
+            "export_dir": self._s["export_dir"],
+        }
+
+    # ----------------------------------------------------------- helpers --
+    @_safe
+    def parse_time(self, text, prev=None):
+        m = core.parse_time(text, prev)
+        return {"minutes": m, "text": core.fmt_time(m)}
+
+    @_safe
+    def lookup_miles(self, a, b):
+        return {"miles": core.lookup_miles(self._s, a, b)}
+
+    @_safe
+    def preview_entry(self, raw: dict, month: str):
+        e = core.normalize_entry(raw, self._s)
+        siblings = [x for x in self._store.month_entries(month) if x["id"] != raw.get("id")]
+        siblings.append(e)
+        travel, work = core.row_travel(e), core.row_work(e)
+        miles = sum(v for v in (e["miles_out"], e["miles_ret"]) if isinstance(v, int))
+        travel_ready = e["no_travel"] or all(e[k] is not None for k in ("dep_time", "arr_time", "ret_dep", "ret_arr"))
+        work_ready = e["begin"] is not None and e["end"] is not None
+        return {
+            "travel": core.fmt_hours(travel) if travel_ready else "—",
+            "work": core.fmt_hours(work) if work_ready else "—", "miles": miles,
+            "dollars": core.money(miles * float(self._s["rate"])),
+            "warnings": core.entry_warnings(e, self._s, month, siblings),
+        }
+
+    # ----------------------------------------------------------- entries --
+    @_safe
+    def save_entry(self, raw: dict, month: str, remember_out=False, remember_ret=False):
+        e = core.normalize_entry(raw, self._s)
+        e["id"] = raw.get("id") or core.new_id()
+        e["sheet_month"] = month
+        e["employee_id"] = self._s["active_employee"]
+        old = next((x for x in self._store.entries if x["id"] == e["id"]), None)
+        e["created"] = old.get("created") if old else datetime.now().isoformat(timespec="seconds")
+        changed = False
+        if remember_out and isinstance(e["miles_out"], int) and e["dep_from"] and e["arr_where"]:
+            core.set_distance(self._s, e["dep_from"], e["arr_where"], e["miles_out"]); changed = True
+        if remember_ret and isinstance(e["miles_ret"], int) and e["ret_from"] and e["ret_where"]:
+            core.set_distance(self._s, e["ret_from"], e["ret_where"], e["miles_ret"]); changed = True
+        if changed:
+            self._store.save_settings()
+        self._store.upsert(e)
+        nxt = None
+        if e["ret_where"] and e["ret_where"] != self._s["home_location"] and e["miles_ret"] != core.NA:
+            nxt = core.draft_next(e, self._s)
+        return {"entry": e, "next": nxt, "view": self.month_view(month)}
+
+    @_safe
+    def delete_entry(self, entry_id: str, month: str):
+        self._store.delete(entry_id)
+        return self.month_view(month)
+
+    @_safe
+    def draft_next(self, raw: dict):
+        return core.draft_next(core.normalize_entry(raw, self._s), self._s)
+
+    # ---------------------------------------------------------- settings --
+    @_safe
+    def save_settings(self, new: dict):
+        s = copy.deepcopy(self._s)
+        rate = float(new.get("rate", s["rate"]))
+        if not (0 < rate < 10):
+            raise ValueError("Mileage rate looks wrong. Enter dollars per mile, e.g. 0.76.")
+        s["rate"] = rate
+        for k in ("company", "home_location", "export_dir"):
+            if k in new:
+                s[k] = str(new[k]).strip()
+        if "schools" in new:
+            schools = [{"name": x["name"].strip(), "location": x["location"].strip()}
+                       for x in new["schools"] if x.get("name", "").strip()]
+            names = [x["name"] for x in schools]
+            if len(set(names)) != len(names):
+                raise ValueError("Two schools have the same name.")
+            if any(not x["location"] for x in schools):
+                raise ValueError("Every school needs a location.")
+            s["schools"] = schools
+        if "extra_locations" in new:
+            s["extra_locations"] = [x.strip() for x in new["extra_locations"] if x.strip()]
+        if "distances" in new:
+            ds = []
+            for d in new["distances"]:
+                if not d.get("a") or not d.get("b"):
+                    continue
+                if d["a"] == d["b"]:
+                    raise ValueError(f"A mileage row goes from {d['a']} to itself.")
+                m = core.round_miles_up(d.get("miles"))
+                if m is None:
+                    raise ValueError(f"Miles missing for {d['a']} to {d['b']}.")
+                if any({x["a"], x["b"]} == {d["a"], d["b"]} for x in ds):
+                    raise ValueError(f"{d['a']} to {d['b']} is listed twice.")
+                ds.append({"a": d["a"], "b": d["b"], "miles": m})
+            s["distances"] = ds
+        if "employees" in new:
+            emps = []
+            for x in new["employees"]:
+                if not x.get("first", "").strip() or not x.get("last", "").strip():
+                    raise ValueError("Each person needs a first and last name.")
+                emps.append({"id": x.get("id") or core.new_id(), "first": x["first"].strip(),
+                             "last": x["last"].strip(),
+                             "short": (x.get("short") or x["first"]).strip()})
+            s["employees"] = emps
+        if new.get("active_employee"):
+            s["active_employee"] = new["active_employee"]
+        if not any(e["id"] == s["active_employee"] for e in s["employees"]):
+            s["active_employee"] = s["employees"][0]["id"]
+        self._store.settings = s
+        self._store.save_settings()
+        return {"settings": s, "locations": core.all_locations(s)}
+
+    # ------------------------------------------------------------ export --
+    @_safe
+    def export_info(self, month: str):
+        path = Path(self._s["export_dir"]) / core.export_filename(self._s, month)
+        return {"path": str(path), "exists": path.exists()}
+
+    @_safe
+    def export(self, month: str):
+        entries = self._store.month_entries(month)
+        if not entries:
+            raise ValueError("There are no entries for this month yet.")
+        path = export.export_month(entries, self._s, month, self._s["export_dir"])
+        return {"path": str(path)}
+
+    @_safe
+    def open_path(self, path: str, reveal=False):
+        if reveal:
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+        else:
+            os.startfile(path)
+        return {"ok": True}
+
+    @_safe
+    def choose_folder(self):
+        import webview
+        res = self._window.create_file_dialog(webview.FileDialog.FOLDER, directory=self._s["export_dir"])
+        return {"path": res[0] if res else None}
+
+    @_safe
+    def import_workbook(self, month: str, replace=False):
+        import webview
+        res = self._window.create_file_dialog(
+            webview.FileDialog.OPEN, file_types=("Excel workbook (*.xlsx)",))
+        if not res:
+            return {"cancelled": True}
+        data = importer.read_workbook(res[0], self._s)
+        target = data["month"] or month
+        if replace:
+            for e in self._store.month_entries(target):
+                self._store.entries.remove(e)
+        for e in data["entries"]:
+            e["id"] = core.new_id()
+            e["sheet_month"] = target
+            e["employee_id"] = self._s["active_employee"]
+            e["created"] = datetime.now().isoformat(timespec="seconds")
+            self._store.entries.append(e)
+        self._store.save_entries()
+        return {"month": target, "count": len(data["entries"])}
+
+    # ----------------------------------------------------------- preview --
+    def _preview(self, entries, month, calc):
+        """Cell-by-cell display of the exported sheet (rows 1-36, A-R)."""
+        emp = core.employee(self._s)
+        lay = core.layout(calc["days"])
+        grid = [["" for _ in range(18)] for _ in range(lay["avg"])]
+
+        def put(ref, val):
+            col = ord(ref[0]) - 65
+            grid[int(ref[1:]) - 1][col] = val
+        put("A1", self._s["company"])
+        put("A2", f"{emp['first']} {emp['last']} {core.month_title(month)} Worklog")
+        put("N1", "Start Date:"); put("O1", core.fmt_date_sheet(calc["start"]))
+        put("N2", "End Date:"); put("O2", core.fmt_date_sheet(calc["end"]))
+        put("N3", "Total Work Days:"); put("O3", str(calc["days"]))
+        h5 = ["", "", "", "Time", "Departed", "Time", "Arrived", "Miles", "Began", "", "Ended",
+              "Departed", "Departed", "Arrived", "Arrived", "Miles", "Total Hours", ""]
+        h6 = ["Date", "Personel", "School", "Departed", "From", "Arrived", "Where", "Traveled",
+              "Work", "Activities", "Work", "(return)", "From", "(return)", "Where", "Traveled",
+              "Travel", "Work"]
+        grid[4], grid[5] = h5, h6
+        for r in range(core.FIRST_ROW, lay["last_data"] + 1):
+            grid[r - 1][16] = "0:00"
+            grid[r - 1][17] = "0:00"
+        m = lambda v: "" if v is None else str(v)
+        for r in calc["rows"]:
+            e, idx = r["entry"], r["sheet_row"] - 1
+            grid[idx] = [
+                core.fmt_date_sheet(e["date"]), emp["short"], e["school"],
+                core.fmt_time(e["dep_time"]), e["dep_from"], core.fmt_time(e["arr_time"]), e["arr_where"],
+                m(e["miles_out"]), core.fmt_time(e["begin"]), e["activities"], core.fmt_time(e["end"]),
+                core.fmt_time(e["ret_dep"]), e["ret_from"], core.fmt_time(e["ret_arr"]), e["ret_where"],
+                m(e["miles_ret"]), core.fmt_hours(r["travel"]), core.fmt_hours(r["work"]),
+            ]
+        t, d, g, a = lay["totals"], lay["dollars"], lay["grand"], lay["avg"]
+        put(f"E{t}", "Miles:"); put(f"F{t}", f"{calc['miles']:,}")
+        put(f"P{t}", "TOTALS:"); put(f"Q{t}", core.fmt_hours(calc["travel"])); put(f"R{t}", core.fmt_hours(calc["work"]))
+        put(f"E{d}", "Dollars:"); put(f"F{d}", f"$ {calc['dollars']:,.2f}")
+        put(f"Q{g}", "GRAND TOTAL:"); put(f"R{g}", core.fmt_hours(calc["grand"]))
+        put(f"Q{a}", "Average Hours/Day:")
+        put(f"R{a}", core.fmt_hours(calc["avg"]) if calc["avg"] is not None else "#DIV/0!")
+        return grid

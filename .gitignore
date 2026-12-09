@@ -1,0 +1,28 @@
+# Build output (rebuild with build.ps1)
+dist/
+build/
+*.spec
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Real employee / school / mileage defaults stay on this machine only
+worklog/assets/defaults.local.json
+
+# Never commit payroll data or exported worklogs
+*.xlsx
+!worklog/assets/template.xlsx
+*.csv
+entries.json
+settings.json
+*.bak
+*.tmp
+
+# Editor / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
