@@ -1,6 +1,7 @@
 # Publish a ready-to-run download on GitHub Releases.
-#   powershell -ExecutionPolicy Bypass -File release.ps1 1.1.0
-# Makes a clean build (no personal defaults), checks it, zips it and uploads it.
+#   powershell -ExecutionPolicy Bypass -File release.ps1 1.2.0
+# Makes a clean single-file build (no personal defaults), tests it the way a
+# coworker would get it, and uploads it.
 param([Parameter(Mandatory = $true)][string]$Version)
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
@@ -9,28 +10,24 @@ $tag = "v$($Version.TrimStart('v'))"
 if (git status --porcelain) { throw "Commit and push your changes before releasing." }
 
 & "$PSScriptRoot\build.ps1" -Clean
+$exe = "release\Emerge Worklog.exe"
 
-# Make sure nothing personal slipped into the build.
-$folder = "release\Emerge Worklog"
-$personal = 'REDACTED'
-$hits = Get-ChildItem $folder -Recurse -File -Include *.json, *.js, *.html, *.css, *.txt |
-    Select-String -Pattern $personal -CaseSensitive
-if ($hits) { $hits | ForEach-Object { Write-Output $_ }; throw "Personal data found in the build. Not releasing." }
+# Test it as a download: mark it "from the internet", run it with a blank
+# data folder, and have it save an entry and export.
+& "$PSScriptRoot\tests\test_download.ps1" -Exe $exe
+if ($LASTEXITCODE -ne 0) { throw "The release build failed its download test. Not releasing." }
 
-$zip = "release\Emerge-Worklog-$tag.zip"
-Remove-Item $zip -ErrorAction SilentlyContinue
-Compress-Archive -Path $folder -DestinationPath $zip
+$asset = "release\Emerge-Worklog.exe"
+Copy-Item $exe $asset -Force
 
 $notes = @"
-**Download ``Emerge-Worklog-$tag.zip`` below**, then:
+**Download ``Emerge-Worklog.exe`` below and double-click it.** Nothing to install or extract.
 
-1. Right-click the ZIP and choose **Extract All** (put it somewhere like Documents).
-2. Open the extracted **Emerge Worklog** folder and double-click **Emerge Worklog.exe**.
-3. First launch opens **Settings**: enter your name, your schools (exactly as payroll codes them) and your mileage, then **Save settings**.
-
-Tip: right-click ``Emerge Worklog.exe`` and choose **Send to, Desktop (create shortcut)**.
-Updating: extract the new ZIP over the old folder. Your entries and settings are kept.
+- The first time, Windows may say "Windows protected your PC". Click **More info**, then **Run anyway**.
+- First launch opens **Settings**: enter your name, your schools (exactly as payroll codes them) and your mileage, then **Save settings**.
+- Keep the file somewhere permanent (like Documents) and make a shortcut: right-click it, choose **Send to, Desktop (create shortcut)**.
+- Updating: download the new file and replace the old one. Your entries and settings are kept.
 "@
-gh release create $tag $zip --title "Emerge Worklog $tag" --notes $notes
+gh release create $tag $asset --title "Emerge Worklog $tag" --notes $notes
 if ($LASTEXITCODE -ne 0) { throw "Couldn't create the GitHub release" }
 Write-Output "Released $tag"

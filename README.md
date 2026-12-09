@@ -7,18 +7,20 @@ A Windows desktop app for the monthly payroll worklog. You enter each day by cli
 ## Get the app (no install needed)
 
 1. Go to **[Releases](https://github.com/Chris-Emerge/emerge-worklog/releases/latest)** and download
-   **Emerge-Worklog-vX.Y.Z.zip**. Use that file, not the green "Code" button. "Code" downloads the source.
-2. Right-click the ZIP, choose **Extract All…**, and put it somewhere like `Documents`.
-3. Open the extracted **Emerge Worklog** folder and double-click **Emerge Worklog.exe**.
+   **Emerge-Worklog.exe**. Use that file, not the green "Code" button. "Code" downloads the source.
+2. Move it somewhere permanent, like `Documents`, and double-click it.
    Tip: right-click it and choose **Send to, Desktop (create shortcut)**.
-4. **First launch** opens **Settings**: enter your name, your schools (exactly as payroll codes them)
+3. **First launch** opens **Settings**: enter your name, your schools (exactly as payroll codes them)
    and your mileage, then click **Save settings**.
 
-**Updating:** download the newest release and extract it over the old folder. Your entries and
+**Updating:** download the newest `Emerge-Worklog.exe` and replace the old one. Your entries and
 settings are stored in `%APPDATA%\Emerge Worklog`, so they're kept.
 
 If Windows shows "Windows protected your PC", click **More info** and then **Run anyway**. The app isn't
 code-signed, so Windows shows this the first time.
+
+Versions 1.0.0 and 1.1.0 were ZIP downloads that crash with a `Python.Runtime.dll` error, because
+Windows blocks files extracted from a downloaded ZIP. Delete those and use the current `.exe`.
 
 ## Build it yourself (developers)
 

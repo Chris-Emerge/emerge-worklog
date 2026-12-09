@@ -1,11 +1,16 @@
 """Emerge Worklog desktop app. Double-click the built .exe, or run:  python main.py"""
+import json
 import os
 import sys
+import threading
+import time
+import traceback
+from datetime import datetime
 from pathlib import Path
 
-import webview
-
-from worklog.api import Api
+APP_NAME = "Emerge Worklog"
+DATA_DIR = Path(os.environ.get("EMERGE_WORKLOG_DATA") or
+                Path(os.environ.get("APPDATA", Path.home())) / APP_NAME)
 
 
 def resource(*parts) -> str:
@@ -13,17 +18,111 @@ def resource(*parts) -> str:
     return str(base.joinpath(*parts))
 
 
+def unblock_own_files() -> int:
+    """Safety net for folder builds: files extracted from a downloaded ZIP carry
+    Windows' "came from the internet" mark, and .NET refuses to load marked
+    DLLs. Only the app's own bundled files (sys._MEIPASS) are touched, never
+    the folder the .exe sits in. The single-file release unpacks to a fresh
+    temp folder without marks, so this is a no-op there."""
+    bundle = getattr(sys, "_MEIPASS", None)
+    if sys.platform != "win32" or not bundle:
+        return 0
+    count = 0
+    for root, _dirs, files in os.walk(bundle):
+        for name in files:
+            try:
+                os.remove(os.path.join(root, name) + ":Zone.Identifier")
+                count += 1
+            except OSError:
+                pass   # not marked
+    return count
+
+
+def log_error(text: str):
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        log = DATA_DIR / "error.log"
+        with open(log, "a", encoding="utf-8") as fh:
+            fh.write(f"\n[{datetime.now():%Y-%m-%d %H:%M:%S}] startup\n{text}")
+        return log
+    except OSError:
+        return None
+
+
+def show_startup_error(exc: BaseException) -> None:
+    details = traceback.format_exc()
+    log = log_error(details)
+    if "Python.Runtime" in details or "clr_loader" in details:
+        steps = ("Windows is blocking the app's files because they were downloaded from the internet.\n\n"
+                 "Download the newest Emerge Worklog.exe from the Releases page and run that instead.")
+    else:
+        steps = ("If this keeps happening, install the Microsoft Edge WebView2 Runtime "
+                 "(search for \"WebView2 Runtime\" on microsoft.com), then try again.")
+    where = f"\n\nDetails were saved to:\n{log}" if log else ""
+    message = f"Emerge Worklog couldn't start.\n\n{steps}{where}\n\nError: {exc}"
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, message, APP_NAME, 0x10)  # MB_ICONERROR
+    except Exception:
+        print(message, file=sys.stderr)
+
+
+def self_test(api, window, out: Path) -> None:
+    """WORKLOG_SELFTEST=<file>: prove a built .exe works end to end (save an
+    entry, export, load the UI), write the result as JSON, then close."""
+    result = {"unblocked": UNBLOCKED, "bundle": getattr(sys, "_MEIPASS", None)}
+    try:
+        api.save_settings({"employees": [{"id": "employee", "first": "Self", "last": "Test", "short": "Self"}],
+                           "schools": [{"name": "schoolA", "location": "schoolA_location"}],
+                           "export_dir": str(out.parent / "export")})
+        month = datetime.now().strftime("%Y-%m")
+        saved = api.save_entry(dict(date=f"{month}-01", school="schoolA", dep_time="8:00 AM", dep_from="Home",
+                                    arr_time="8:30 AM", miles_out=5, begin="8:30 AM", end="3:00 PM",
+                                    ret_dep="3:00 PM", ret_arr="3:30 PM", ret_where="Home", miles_ret=5,
+                                    activities="activity1"), month)
+        result["saved"] = "error" not in saved
+        exp = api.export(month)
+        result["export"] = exp.get("path") or exp.get("error")
+        result["export_ok"] = bool(exp.get("path")) and Path(exp["path"]).exists()
+        for _ in range(60):
+            if window.evaluate_js("typeof S !== 'undefined' && !!S.mv"):
+                result["ui_loaded"] = True
+                break
+            time.sleep(0.5)
+        else:
+            result["ui_loaded"] = False
+    except Exception:
+        result["error"] = traceback.format_exc()
+    out.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    window.destroy()
+
+
+UNBLOCKED = 0
+
+
 def main():
+    global UNBLOCKED
+    UNBLOCKED = unblock_own_files()
+    import webview
+    from worklog.api import Api
+
     api = Api()
     window = webview.create_window(
-        "Emerge Worklog", resource("ui", "index.html"), js_api=api,
+        APP_NAME, resource("ui", "index.html"), js_api=api,
         width=1440, height=920, min_size=(960, 600), background_color="#f4f6fa",
         maximized=True,
     )
     api._bind(window)
-    webview.start(debug=bool(os.environ.get("WORKLOG_DEBUG")), private_mode=False,
-                  storage_path=str(Path(os.environ.get("APPDATA", Path.home())) / "Emerge Worklog" / "webview"))
+    test_out = os.environ.get("WORKLOG_SELFTEST")
+    func = (lambda: threading.Thread(target=self_test, args=(api, window, Path(test_out)), daemon=True).start()) \
+        if test_out else None
+    webview.start(func, debug=bool(os.environ.get("WORKLOG_DEBUG")), private_mode=False,
+                  storage_path=str(DATA_DIR / "webview"))
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:  # anything that stops the app from opening
+        show_startup_error(exc)
+        sys.exit(1)
