@@ -1,6 +1,8 @@
-# Build output (rebuild with build.ps1)
+# Build output (rebuild with build.ps1 / release.ps1)
 dist/
 build/
+release/
+build-release/
 *.spec
 
 # Python
