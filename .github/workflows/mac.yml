@@ -9,8 +9,12 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build, e.g. v1.4.0"
+        description: "Release tag to build, e.g. v1.4.0 (or main for a trial run)"
         required: true
+      upload:
+        description: "Attach the zip to that release"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -39,7 +43,15 @@ jobs:
       - name: Build and self-test the app
         run: PYTHON=python bash build_mac.sh
 
+      - name: Keep the build (trial runs)
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.upload }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Emerge-Worklog-Mac
+          path: release-mac/Emerge-Worklog-Mac.zip
+
       - name: Attach to the release
+        if: ${{ github.event_name == 'release' || inputs.upload }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "$TAG" "release-mac/Emerge-Worklog-Mac.zip" --clobber
