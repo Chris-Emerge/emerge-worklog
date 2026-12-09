@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   mac:
-    runs-on: macos-14   # Apple chip (M1 and later)
+    runs-on: macos-latest   # GitHub's current Mac with an Apple chip (M1 and later)
     timeout-minutes: 30
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
