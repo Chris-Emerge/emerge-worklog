@@ -18,26 +18,25 @@ NA = "N/A"
 
 TIME_FIELDS = ("dep_time", "arr_time", "begin", "end", "ret_dep", "ret_arr")
 
-# Placeholder defaults. Real names, schools and mileage live in
-# worklog/assets/defaults.local.json (git-ignored) and override these.
+# Fresh-install defaults: blank, so each person enters their own name and
+# schools on first run. An optional worklog/assets/defaults.local.json
+# (git-ignored) pre-fills them for one person's build.
 DEFAULT_SETTINGS = {
     "company": "Emerge Consulting Group",
     "rate": 0.76,
-    "home_location": "home_location",
-    "schools": [
-        {"name": "school1", "location": "school1_location"},
-        {"name": "school2", "location": "school2_location"},
-    ],
+    "home_location": "Home",
+    "schools": [],
     "extra_locations": [],
-    "distances": [
-        {"a": "home_location", "b": "school1_location", "miles": 0},
-        {"a": "home_location", "b": "school2_location", "miles": 0},
-    ],
-    "employees": [{"id": "employee", "first": "employee_first", "last": "employee_last",
-                   "short": "employee_name"}],
+    "distances": [],
+    "employees": [{"id": "employee", "first": "", "last": "", "short": ""}],
     "active_employee": "employee",
     "export_dir": "",
 }
+
+
+def needs_setup(settings: dict) -> bool:
+    e = employee(settings)
+    return not (e.get("first") and e.get("last") and settings.get("schools"))
 
 LOCAL_DEFAULTS = "defaults.local.json"
 
@@ -434,4 +433,7 @@ def layout(count: int) -> dict:
 
 def month_warnings(entries: list[dict], settings: dict) -> list[dict]:
     """Sheet-level problems. level 'block' prevents export."""
+    e = employee(settings)
+    if not (e.get("first", "").strip() and e.get("last", "").strip()):
+        return [{"level": "block", "text": "Add your first and last name in Settings before exporting."}]
     return []

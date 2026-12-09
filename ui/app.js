@@ -121,8 +121,8 @@ function renderChrome() {
   nw.textContent = S.mv.warning_count;
   nw.classList.toggle("hidden", !S.mv.warning_count);
   const e = emp();
-  $("#person-name").textContent = `${e.first} ${e.last}`;
-  $("#avatar").textContent = (e.first[0] + e.last[0]).toUpperCase();
+  $("#person-name").textContent = `${e.first || ""} ${e.last || ""}`.trim() || "Set your name";
+  $("#avatar").textContent = ((e.first || "")[0] || "") + ((e.last || "")[0] || "") || "?";
   $("#company-name").textContent = S.settings.company;
 }
 
@@ -323,8 +323,28 @@ function milesHelp(which) {
   return "<span>From mileage table</span>";
 }
 
+function needsSetup() {
+  const e = emp();
+  return !(e.first && e.last && S.settings.schools.length);
+}
+
+function setupCard() {
+  return `<div class="card card-pad" style="margin-bottom:20px;border-color:#c7d7fe;background:var(--accent-soft)">
+    <h2>Welcome. Set up the app first.</h2>
+    <p class="sub" style="margin:4px 0 0;color:var(--ink-2)">Enter your <b>name</b> under People and your <b>schools</b> exactly as they're coded for payroll.
+    Add the one-way miles you know to the mileage table. Unknown legs can be saved to the table later, while you enter a day. Then click <b>Save settings</b>.</p></div>`;
+}
+
 function renderEntry() {
   closePicker();
+  if (!S.settings.schools.length) {
+    $("#view").innerHTML = `<div class="view-head"><div><h1>Daily entry</h1></div></div>
+      <div class="card"><div class="empty-state"><h3>Add your schools first</h3>
+      <p>Your schools and your name go in Settings. It only takes a minute.</p>
+      <div style="margin-top:14px"><button class="btn primary" id="go-setup">Open Settings</button></div></div></div>`;
+    $("#go-setup").onclick = () => setView("settings");
+    return;
+  }
   if (!S.form) newForm();
   const f = S.form;
   const editing = !!S.editingId;
@@ -851,6 +871,7 @@ function renderSettings() {
 
   $("#view").innerHTML = `
   <div class="view-head"><div><h1>Settings</h1><p>Changes apply to the preview straight away and to every export after you save.</p></div></div>
+  ${needsSetup() ? setupCard() : ""}
   <div class="settings-grid">
     <div class="card card-pad">
       <h2>Federal mileage rate</h2><p class="sub">Used in the sheet's Dollars formula.</p>
@@ -1005,7 +1026,7 @@ async function start() {
         else if (S.view === "settings" && S.dirty) $("#s-save").click();
       }
     });
-    render();
+    if (b.needs_setup) setView("settings"); else render();
   } catch (e) {
     $("#loading").textContent = "Couldn't start: " + e.message;
   }

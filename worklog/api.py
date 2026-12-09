@@ -49,6 +49,7 @@ class Api:
         months = self._store.months()
         cur = today.strftime("%Y-%m")
         return {"settings": self._s, "months": months, "month": cur,
+                "needs_setup": core.needs_setup(self._s),
                 "today": today.isoformat(), "locations": core.all_locations(self._s),
                 "data_dir": str(self._store.root)}
 

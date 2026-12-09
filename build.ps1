@@ -2,7 +2,10 @@
 #   powershell -ExecutionPolicy Bypass -File build.ps1
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
-$py = "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe"
+$py = & "$PSScriptRoot\find_python.ps1"
+Write-Output "Using Python: $py"
+& $py -m pip install --disable-pip-version-check --quiet -r requirements.txt
+if ($LASTEXITCODE -ne 0) { throw "Couldn't install the required Python packages" }
 
 # Real names/schools/mileage (git-ignored) are bundled when present.
 $extra = @()

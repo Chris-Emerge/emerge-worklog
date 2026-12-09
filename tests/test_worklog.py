@@ -109,10 +109,45 @@ class Rules(unittest.TestCase):
         w = core.entry_warnings(e, SETTINGS, "2026-12", [e])
         self.assertTrue(any("outside December 2026" in x for x in w))
 
-    def test_code_defaults_are_placeholders(self):
-        s = core.DEFAULT_SETTINGS
-        self.assertEqual(s["employees"][0]["short"], "employee_name")
-        self.assertTrue(all(x["name"].startswith("school") for x in s["schools"]))
+    def test_fresh_install_is_blank_and_needs_setup(self):
+        s = copy.deepcopy(core.DEFAULT_SETTINGS)
+        self.assertEqual(s["schools"], [])
+        self.assertEqual(s["distances"], [])
+        self.assertTrue(core.needs_setup(s))
+        self.assertFalse(core.needs_setup(SETTINGS))
+
+    def test_export_blocked_without_a_name(self):
+        s = copy.deepcopy(core.DEFAULT_SETTINGS)
+        w = core.month_warnings([], s)
+        self.assertEqual([x["level"] for x in w], ["block"])
+        self.assertEqual(core.month_warnings([], SETTINGS), [])
+
+    def test_fresh_store_setup_flow(self):
+        """A coworker's first run: blank app, add name + school, enter a day, export."""
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            store = Store(tmp / "data")
+            store.settings = copy.deepcopy(core.DEFAULT_SETTINGS)
+            store.settings["export_dir"] = str(tmp / "out")
+            api = Api(store)
+            self.assertTrue(api.bootstrap()["needs_setup"])
+            self.assertIn("error", api.export("2026-12"))
+            res = api.save_settings({**store.settings,
+                                     "employees": [{"id": "employee", "first": "Pat", "last": "Doe", "short": "Pat"}],
+                                     "schools": [{"name": "schoolA", "location": "schoolA_location"}]})
+            self.assertNotIn("error", res)
+            self.assertFalse(api.bootstrap()["needs_setup"])
+            saved = api.save_entry(dict(date="2026-12-01", school="schoolA", dep_time="8:00 AM", dep_from="Home",
+                                        arr_time="8:30 AM", miles_out=9.2, begin="8:30 AM", end="3:00 PM",
+                                        ret_dep="3:00 PM", ret_arr="3:30 PM", ret_where="Home", miles_ret=9.2,
+                                        activities="activity1"), "2026-12", True, True)
+            self.assertNotIn("error", saved)
+            self.assertEqual(core.lookup_miles(store.settings, "Home", "schoolA_location"), 10)  # saved, rounded up
+            out = api.export("2026-12")
+            self.assertNotIn("error", out)
+            self.assertEqual(Path(out["path"]).name, "Work Log Pat Doe December 2026.xlsx")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
     def test_template_has_no_personal_data(self):
         wb = openpyxl.load_workbook(TEMPLATE)

@@ -4,7 +4,7 @@
 param([string]$Image = "")
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
-$py = "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe"
+$py = & "$PSScriptRoot\find_python.ps1"
 if ($Image) {
     if (-not (Test-Path $Image)) { throw "Picture not found: $Image" }
     & $py tools\make_icon.py (Resolve-Path $Image).Path
