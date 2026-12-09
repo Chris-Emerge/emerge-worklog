@@ -20,14 +20,18 @@ if ($LASTEXITCODE -ne 0) { throw "The release build failed its download test. No
 $asset = "release\Emerge-Worklog.exe"
 Copy-Item $exe $asset -Force
 
-$notes = @"
-**Download ``Emerge-Worklog.exe`` below and double-click it.** Nothing to install or extract.
+# Notes go through a file: Windows PowerShell mangles quotes in arguments to other programs.
+$notesFile = Join-Path $env:TEMP "emerge-worklog-release-notes.md"
+$notes = @'
+**Download `Emerge-Worklog.exe` below and double-click it.** Nothing to install or extract.
 
 - The first time, Windows may say "Windows protected your PC". Click **More info**, then **Run anyway**.
 - First launch opens **Settings**: enter your name, your schools (exactly as payroll codes them) and your mileage, then **Save settings**.
 - Keep the file somewhere permanent (like Documents) and make a shortcut: right-click it, choose **Send to, Desktop (create shortcut)**.
 - Updating: download the new file and replace the old one. Your entries and settings are kept.
-"@
-gh release create $tag $asset --title "Emerge Worklog $tag" --notes $notes
+'@
+[IO.File]::WriteAllText($notesFile, $notes)   # UTF-8 without a byte-order mark
+gh release create $tag $asset --title "Emerge Worklog $tag" --notes-file $notesFile --latest
+Remove-Item $notesFile -ErrorAction SilentlyContinue
 if ($LASTEXITCODE -ne 0) { throw "Couldn't create the GitHub release" }
 Write-Output "Released $tag"
