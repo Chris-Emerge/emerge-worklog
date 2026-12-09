@@ -292,6 +292,18 @@ textarea.input { height: auto; min-height: 92px; padding: 9px 11px; resize: vert
 .toast .msg { flex: 1; line-height: 1.4; }
 .toast .btn { height: 28px; background: rgba(255,255,255,.1); border-color: rgba(255,255,255,.2); color: white; font-size: 13px; }
 .toast .btn:hover { background: rgba(255,255,255,.2); }
+.toast-x { border: 0; background: none; color: rgba(255,255,255,.7); font-size: 20px; line-height: 1; cursor: pointer; padding: 0 2px; }
+.toast-x:hover { color: white; }
+.modal.wide { width: 680px; }
+.modal-body { max-height: calc(100vh - 160px); overflow: auto; }
+.imp-head { font-weight: 600; font-size: 13px; margin: 6px 0 6px; color: var(--warn); }
+.imp-head.bad { color: var(--bad); }
+.imp-list { padding: 0 0 10px !important; max-height: 220px; overflow: auto; }
+.warnings li.info { background: #f8fafc; border-color: var(--line); color: var(--ink-2); }
+.warnings li.info svg { color: var(--ok); }
+.imp-more { margin: 4px 0 10px; }
+.imp-more summary { cursor: pointer; font-size: 13px; color: var(--muted); padding: 4px 0; }
+.modal-foot .btn:disabled { opacity: .5; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 

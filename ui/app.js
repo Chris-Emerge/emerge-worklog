@@ -81,17 +81,23 @@ function toast(msg, { err = false, actions = [], ms = 5000 } = {}) {
     b.onclick = () => { a.fn(); el.remove(); };
     el.appendChild(b);
   });
+  const close = document.createElement("button");
+  close.className = "toast-x"; close.title = "Dismiss"; close.textContent = "×";
+  close.onclick = () => el.remove();
+  el.appendChild(close);
   $("#toasts").appendChild(el);
-  setTimeout(() => el.remove(), actions.length ? ms * 2 : ms);
+  // Long messages stay up long enough to read.
+  const readMs = Math.max(ms, String(msg).length * 70);
+  setTimeout(() => el.remove(), actions.length ? Math.max(readMs, ms * 2) : readMs);
 }
-function fail(e) { toast(e.message || String(e), { err: true, ms: 7000 }); }
+function fail(e) { toast(e.message || String(e), { err: true, ms: 8000 }); }
 
-function dialog({ title, body = "", buttons = [{ key: "ok", label: "OK", kind: "primary" }] }) {
+function dialog({ title, body = "", buttons = [{ key: "ok", label: "OK", kind: "primary" }], wide = false }) {
   return new Promise((resolve) => {
     const back = document.createElement("div");
     back.className = "modal-back";
-    back.innerHTML = `<div class="modal" role="dialog"><div class="modal-body"><h3>${esc(title)}</h3>${body}</div>
-      <div class="modal-foot">${buttons.map((b) => `<button class="btn ${b.kind || ""}" data-k="${b.key}">${esc(b.label)}</button>`).join("")}</div></div>`;
+    back.innerHTML = `<div class="modal ${wide ? "wide" : ""}" role="dialog"><div class="modal-body"><h3>${esc(title)}</h3>${body}</div>
+      <div class="modal-foot">${buttons.map((b) => `<button class="btn ${b.kind || ""}" data-k="${b.key}" ${b.disabled ? "disabled" : ""}>${esc(b.label)}</button>`).join("")}</div></div>`;
     const done = (k) => { back.remove(); document.removeEventListener("keydown", onKey); resolve(k); };
     const onKey = (ev) => { if (ev.key === "Escape") done("cancel"); };
     back.addEventListener("click", (ev) => { if (ev.target === back) done("cancel"); const k = ev.target.closest("[data-k]"); if (k) done(k.dataset.k); });
@@ -751,21 +757,72 @@ function renderLog() {
 }
 function shortLoc(loc) { return loc === home() ? "Home" : (schoolAt(loc) || loc || "—"); }
 
+const plural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + "s")}`;
+
+function issueList(items, cls) {
+  return `<ul class="warnings imp-list">${items.map((i) =>
+    `<li class="${cls}">${cls === "info" ? ICON.ok : ICON.warn}<span>${esc(i.text)}</span></li>`).join("")}</ul>`;
+}
+
 async function importFlow() {
-  let replace = false;
-  if (S.mv.rows.length) {
-    const k = await dialog({ title: "Import a worklog", body: `<p>${esc(monthTitle(S.month))} already has ${S.mv.rows.length} rows. Replace them with the rows from the file, or add the file's rows to them?</p>`,
-      buttons: [{ key: "cancel", label: "Cancel" }, { key: "add", label: "Add" }, { key: "replace", label: "Replace", kind: "primary" }] });
-    if (k === "cancel") return;
-    replace = k === "replace";
-  }
+  // Step 1: pick and check the file. Nothing is saved yet.
+  let p;
   try {
-    const r = await call("import_workbook", S.month, replace);
-    if (r.cancelled) return;
+    p = await call("import_preview", S.month);
+  } catch (e) {
+    await dialog({ title: "Couldn't import that file", body: `<p>${esc(e.message)}</p>` });
+    return;
+  }
+  if (p.cancelled) return;
+  await reviewImport(p);
+}
+
+async function reviewImport(p) {
+  const errs = p.issues.filter((i) => i.level === "error");
+  const warns = p.issues.filter((i) => i.level === "warn");
+  const infos = p.issues.filter((i) => i.level === "info");
+  const fresh = p.rows.length - p.duplicates;
+  const otherMonth = p.month !== S.month;
+
+  let body = `<p><b>${plural(p.rows.length, "row")}</b> found in <b>${esc(p.file)}</b> for <b>${esc(p.title)}</b>.`
+    + (otherMonth ? ` They'll go into ${esc(p.title)}, not ${esc(monthTitle(S.month))}.` : "") + `</p>`;
+  if (p.existing) {
+    body += `<p>${esc(p.title)} already has ${plural(p.existing, "row")}.`
+      + (p.duplicates ? ` ${plural(p.duplicates, "row")} in the file ${p.duplicates === 1 ? "matches" : "match"} rows you already have. <b>Add</b> skips ${p.duplicates === 1 ? "it" : "them"}.` : "")
+      + ` <b>Replace</b> swaps out all ${plural(p.existing, "existing row")}.</p>`;
+  }
+  if (errs.length) body += `<div class="imp-head bad">${plural(errs.length, "value")} couldn't be read and ${errs.length === 1 ? "was" : "were"} left blank</div>${issueList(errs, "block")}`;
+  if (warns.length) body += `<div class="imp-head">${plural(warns.length, "thing")} to check after importing</div>${issueList(warns, "")}`;
+  if (infos.length) body += `<details class="imp-more"><summary>${plural(infos.length, "automatic fix", "automatic fixes")}</summary>${issueList(infos, "info")}</details>`;
+  if (!errs.length && !warns.length) body += `<div class="all-good" style="padding:4px 0 12px">${ICON.ok} Everything in the file looks right.</div>`;
+  body += `<p class="note">Nothing is saved until you choose below, and you can undo the import afterwards.</p>`;
+
+  const buttons = [{ key: "cancel", label: "Cancel" }];
+  if (p.existing) {
+    buttons.push({ key: "replace", label: `Replace ${plural(p.existing, "row")}`, kind: "" });
+    buttons.push({ key: "add", label: fresh ? `Add ${plural(fresh, "new row")}` : "Nothing new to add", kind: "primary", disabled: !fresh });
+  } else {
+    buttons.push({ key: "add", label: `Import ${plural(p.rows.length, "row")}`, kind: "primary" });
+  }
+  const k = await dialog({ title: `Import ${p.file}`, body, buttons, wide: true });
+  if (k !== "add" && k !== "replace") return;
+
+  // Step 2: save, with undo.
+  try {
+    const r = await call("import_commit", p.token, k);
     S.month = r.month; await loadMonth();
-    toast(`Imported ${r.count} rows into ${monthTitle(r.month)}. Check the flagged rows.`);
-    render();
-  } catch (e) { fail(e); }
+    if (S.view !== "log") setView("log"); else render();
+    let msg = `Imported ${plural(r.added, "row")} into ${monthTitle(r.month)}.`;
+    if (r.replaced) msg += ` Replaced ${plural(r.replaced, "earlier row")}.`;
+    if (r.skipped) msg += ` Skipped ${plural(r.skipped, "row")} you already had.`;
+    if (errs.length || warns.length) msg += " Flagged rows are marked in the log.";
+    toast(msg, { ms: 15000, actions: [{ label: "Undo", fn: async () => {
+      try { await call("import_undo", r.undo); await loadMonth(); render(); toast("Import undone. Your rows are back as they were."); }
+      catch (e) { fail(e); }
+    } }] });
+  } catch (e) {
+    await dialog({ title: "Couldn't save the import", body: `<p>${esc(e.message)}</p><p>Your existing rows weren't changed.</p>` });
+  }
 }
 
 /* ================================================================ sheet preview */

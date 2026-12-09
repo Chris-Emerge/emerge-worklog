@@ -26,13 +26,24 @@ def _safe(fn):
             return {"error": str(ex)}
         except Exception as ex:  # surface anything unexpected to the UI
             traceback.print_exc()
-            return {"error": f"Unexpected error: {ex}"}
+            log = None
+            try:
+                log = Path(a[0]._store.root) / "error.log"
+                with open(log, "a", encoding="utf-8") as fh:
+                    fh.write(f"\n[{datetime.now():%Y-%m-%d %H:%M:%S}] {fn.__name__}\n{traceback.format_exc()}")
+            except Exception:
+                log = None
+            where = f" Details were saved to {log}." if log else ""
+            return {"error": f"Something unexpected went wrong ({type(ex).__name__}: {ex}). Try again. If it keeps "
+                             f"happening, send this message to whoever supports the app.{where}"}
     return wrapper
 
 
 class Api:
     def __init__(self, store: Store | None = None):
         self._store = store or Store()
+        self._pending_import = None   # parsed file waiting for the user to confirm
+        self._undo_import = None      # entries as they were before the last import
         self._window = None
 
     def _bind(self, window):
@@ -220,26 +231,89 @@ class Api:
         res = self._window.create_file_dialog(webview.FileDialog.FOLDER, directory=self._s["export_dir"])
         return {"path": res[0] if res else None}
 
+    # ------------------------------------------------------------ import --
     @_safe
-    def import_workbook(self, month: str, replace=False):
+    def import_preview(self, month: str):
+        """Step 1: pick a file and check it. Nothing is saved yet."""
         import webview
         res = self._window.create_file_dialog(
-            webview.FileDialog.OPEN, file_types=("Excel workbook (*.xlsx)",))
+            webview.FileDialog.OPEN,
+            file_types=("Excel workbook (*.xlsx;*.xlsm)", "All files (*.*)"))
         if not res:
             return {"cancelled": True}
-        data = importer.read_workbook(res[0], self._s)
-        target = data["month"] or month
-        if replace:
-            for e in self._store.month_entries(target):
-                self._store.entries.remove(e)
+        return self.preview_import_file(res[0] if isinstance(res, (list, tuple)) else res, month)
+
+    @_safe
+    def preview_import_file(self, path: str, month: str):
+        data = importer.read_workbook(path, self._s, month)
+        target = data["month"]
+        existing = {importer.entry_key(x) for x in self._store.month_entries(target)}
+        rows = []
         for e in data["entries"]:
-            e["id"] = core.new_id()
-            e["sheet_month"] = target
-            e["employee_id"] = self._s["active_employee"]
-            e["created"] = datetime.now().isoformat(timespec="seconds")
-            self._store.entries.append(e)
+            rows.append({"row": e["_row"], "date": e["date"], "school": e["school"],
+                         "begin": core.fmt_time(e["begin"]), "end": core.fmt_time(e["end"]),
+                         "duplicate": importer.entry_key(e) in existing})
+        token = core.new_id()
+        self._pending_import = {"token": token, "month": target, "entries": data["entries"]}
+        counts = {lvl: sum(i["level"] == lvl for i in data["issues"]) for lvl in ("error", "warn", "info")}
+        return {"token": token, "file": data["file"], "sheet": data["sheet"], "month": target,
+                "title": core.month_title(target), "rows": rows, "issues": data["issues"], "counts": counts,
+                "existing": len(self._store.month_entries(target)),
+                "duplicates": sum(r["duplicate"] for r in rows)}
+
+    @_safe
+    def import_commit(self, token: str, mode: str = "add"):
+        """Step 2: save the checked rows. mode 'add' skips rows already in the
+        month; 'replace' swaps out the month's rows. A backup is kept and the
+        import can be undone."""
+        p = self._pending_import
+        if not p or p["token"] != token:
+            raise ValueError("This import is no longer ready. Choose the file again.")
+        if mode not in ("add", "replace"):
+            raise ValueError(f"Unknown import mode '{mode}'.")
+        target = p["month"]
+        before = copy.deepcopy(self._store.entries)
+        self._store.backup("before-import")
+        existing = self._store.month_entries(target)
+        if mode == "replace":
+            ids = {e["id"] for e in existing}
+            new = [e for e in self._store.entries if e["id"] not in ids]
+            keys = set()
+        else:
+            new = list(self._store.entries)
+            keys = {importer.entry_key(x) for x in existing}
+        now = datetime.now().isoformat(timespec="seconds")
+        added = skipped = 0
+        for e in p["entries"]:
+            if importer.entry_key(e) in keys:
+                skipped += 1
+                continue
+            e = {k: v for k, v in e.items() if k != "_row"}
+            e.update(id=core.new_id(), sheet_month=target, employee_id=self._s["active_employee"], created=now)
+            new.append(e)
+            added += 1
+        self._store.entries = new
+        try:
+            self._store.save_entries()
+        except OSError as ex:
+            self._store.entries = before   # all or nothing
+            raise ValueError(f"Couldn't save the imported rows ({ex.strerror or ex}). Nothing was changed.") from None
+        self._pending_import = None
+        self._undo_import = {"token": core.new_id(), "entries": before}
+        return {"month": target, "added": added, "skipped": skipped,
+                "replaced": len(existing) if mode == "replace" else 0, "undo": self._undo_import["token"]}
+
+    @_safe
+    def import_undo(self, token: str):
+        u = self._undo_import
+        if not u or u["token"] != token:
+            raise ValueError("There's nothing to undo. The import was already undone, or the app was restarted. "
+                             "A copy from before the import is in the backups folder.")
+        self._store.backup("before-undo")
+        self._store.entries = u["entries"]
         self._store.save_entries()
-        return {"month": target, "count": len(data["entries"])}
+        self._undo_import = None
+        return {"ok": True}
 
     # ----------------------------------------------------------- preview --
     def _preview(self, entries, month, calc):

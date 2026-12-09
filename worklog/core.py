@@ -116,12 +116,14 @@ def fmt_date_sheet(iso: str) -> str:
 TIME_RE = re.compile(r"^\s*(\d{1,2})(?:[:.]?(\d{2}))?\s*([ap])?\.?m?\.?\s*$", re.I)
 
 
-def parse_time(text, prev: int | None = None) -> int | None:
-    """Parse '8', '815', '8:15', '8:15p', '20:15', '8:15 PM'. Rounded to :15.
+def parse_time(text, prev: int | None = None, rounded: bool = True) -> int | None:
+    """Parse '8', '815', '8:15', '8:15p', '20:15', '8:15 PM'. Rounded to :15
+    unless rounded=False (used by import to report what it rounded).
 
     Without AM/PM, picks the reading closest after `prev` (the previous time in
     the day). With no `prev`, 6-11 is AM and 12-5 is PM.
     """
+    round_quarter = globals()["round_quarter"] if rounded else (lambda m: m % (24 * 60))
     if text is None:
         return None
     if isinstance(text, int):
