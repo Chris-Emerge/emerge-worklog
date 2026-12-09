@@ -304,6 +304,11 @@ textarea.input { height: auto; min-height: 92px; padding: 9px 11px; resize: vert
 .imp-more { margin: 4px 0 10px; }
 .imp-more summary { cursor: pointer; font-size: 13px; color: var(--muted); padding: 4px 0; }
 .modal-foot .btn:disabled { opacity: .5; }
+.sugg-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.sugg { display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px; border: 1px solid #c7d7fe; background: var(--accent-soft); border-radius: 8px; cursor: pointer; font-size: 13px; }
+.sugg input { width: 16px; height: 16px; margin-top: 1px; accent-color: var(--accent); flex: none; }
+.sugg b { font-weight: 600; color: var(--ink); }
+.sugg-detail { display: block; color: var(--ink-2); margin-top: 2px; line-height: 1.4; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 

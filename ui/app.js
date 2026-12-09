@@ -338,7 +338,9 @@ function setupCard() {
   return `<div class="card card-pad" style="margin-bottom:20px;border-color:#c7d7fe;background:var(--accent-soft)">
     <h2>Welcome. Set up the app first.</h2>
     <p class="sub" style="margin:4px 0 0;color:var(--ink-2)">Enter your <b>name</b> under People and your <b>schools</b> exactly as they're coded for payroll.
-    Add the one-way miles you know to the mileage table. Unknown legs can be saved to the table later, while you enter a day. Then click <b>Save settings</b>.</p></div>`;
+    Add the one-way miles you know to the mileage table. Unknown legs can be saved to the table later, while you enter a day. Then click <b>Save settings</b>.</p>
+    <p class="sub" style="margin:10px 0 0;color:var(--ink-2)"><b>Have a past worklog?</b> Import it and the app offers to fill in your name, schools and mileage from it.</p>
+    <div style="margin-top:12px"><button class="btn primary" data-setup-import>${ICON.upload} Import a worklog (.xlsx)</button></div></div>`;
 }
 
 function renderEntry() {
@@ -346,9 +348,11 @@ function renderEntry() {
   if (!S.settings.schools.length) {
     $("#view").innerHTML = `<div class="view-head"><div><h1>Daily entry</h1></div></div>
       <div class="card"><div class="empty-state"><h3>Add your schools first</h3>
-      <p>Your schools and your name go in Settings. It only takes a minute.</p>
-      <div style="margin-top:14px"><button class="btn primary" id="go-setup">Open Settings</button></div></div></div>`;
+      <p>Your schools and your name go in Settings. Or import a past worklog and the app fills them in for you.</p>
+      <div style="margin-top:14px;display:flex;gap:10px;justify-content:center"><button class="btn" data-setup-import>${ICON.upload} Import a worklog (.xlsx)</button>
+      <button class="btn primary" id="go-setup">Open Settings</button></div></div></div>`;
     $("#go-setup").onclick = () => setView("settings");
+    $$("[data-setup-import]").forEach((b) => { b.onclick = importFlow; });
     return;
   }
   if (!S.form) newForm();
@@ -777,9 +781,37 @@ async function importFlow() {
   await reviewImport(p);
 }
 
+function suggestionsHtml(sg, fixedRows, fixedHome = 0) {
+  const item = (key, label, detail = "") => `<label class="sugg"><input type="checkbox" data-sugg="${key}" checked>
+    <span><b>${label}</b>${detail ? `<span class="sugg-detail">${detail}</span>` : ""}</span></label>`;
+  const parts = [];
+  if (sg.name) parts.push(item("name", `Set your name to ${esc(sg.name.first)} ${esc(sg.name.last)}`,
+    `From the sheet's title. The Personel column will say "${esc(sg.name.short)}".`));
+  if (sg.schools.length) parts.push(item("schools", `Add ${plural(sg.schools.length, "school")}`,
+    esc(sg.schools.map((s) => `${s.name} (${s.location})`).join(", "))
+    + (fixedRows ? `. Fixes ${plural(fixedRows, "flagged row")}.` : "")));
+  if (sg.home) parts.push(item("home", `Use "${esc(sg.home.to)}" as your home location`,
+    `Your home is "${esc(sg.home.from)}" now. Your mileage table moves to the new name.`
+    + (fixedHome ? ` Fixes ${plural(fixedHome, "flagged row")}.` : "")));
+  if (sg.legs.length) parts.push(item("legs", `Add ${plural(sg.legs.length, "mileage leg")}`,
+    esc(sg.legs.map((d) => `${d.a} to ${d.b}: ${d.miles} mi`).join("; "))));
+  if (sg.places.length) parts.push(item("places", `Add ${plural(sg.places.length, "location")}`, esc(sg.places.join(", "))));
+  if (!parts.length) return "";
+  const notes = sg.notes.length
+    ? `<ul class="warnings imp-list">${sg.notes.map((t) => `<li>${ICON.warn}<span>${esc(t)}</span></li>`).join("")}</ul>` : "";
+  return `<div class="imp-head" style="color:var(--ink);margin-top:4px">Add to your settings from this sheet</div>
+    <p class="note" style="margin:0 0 8px">Untick anything you don't want. Exact names are copied as they appear in the sheet.</p>
+    <div class="sugg-list">${parts.join("")}</div>${notes}`;
+}
+
 async function reviewImport(p) {
+  const sg = p.suggestions || { schools: [], legs: [], places: [], notes: [] };
+  const suggested = new Set(sg.schools.map((s) => s.name));
   const errs = p.issues.filter((i) => i.level === "error");
-  const warns = p.issues.filter((i) => i.level === "warn");
+  // Rows flagged only because their school is new are fixed by adding it below.
+  const fixed = p.issues.filter((i) => i.level === "warn"
+    && ((i.school && suggested.has(i.school)) || (i.home && sg.home && i.home === sg.home.to)));
+  const warns = p.issues.filter((i) => i.level === "warn" && !fixed.includes(i));
   const infos = p.issues.filter((i) => i.level === "info");
   const fresh = p.rows.length - p.duplicates;
   const otherMonth = p.month !== S.month;
@@ -791,6 +823,7 @@ async function reviewImport(p) {
       + (p.duplicates ? ` ${plural(p.duplicates, "row")} in the file ${p.duplicates === 1 ? "matches" : "match"} rows you already have. <b>Add</b> skips ${p.duplicates === 1 ? "it" : "them"}.` : "")
       + ` <b>Replace</b> swaps out all ${plural(p.existing, "existing row")}.</p>`;
   }
+  body += suggestionsHtml(sg, fixed.filter((i) => i.school).length, fixed.filter((i) => i.home).length);
   if (errs.length) body += `<div class="imp-head bad">${plural(errs.length, "value")} couldn't be read and ${errs.length === 1 ? "was" : "were"} left blank</div>${issueList(errs, "block")}`;
   if (warns.length) body += `<div class="imp-head">${plural(warns.length, "thing")} to check after importing</div>${issueList(warns, "")}`;
   if (infos.length) body += `<details class="imp-more"><summary>${plural(infos.length, "automatic fix", "automatic fixes")}</summary>${issueList(infos, "info")}</details>`;
@@ -804,21 +837,37 @@ async function reviewImport(p) {
   } else {
     buttons.push({ key: "add", label: `Import ${plural(p.rows.length, "row")}`, kind: "primary" });
   }
-  const k = await dialog({ title: `Import ${p.file}`, body, buttons, wide: true });
+  const pending = dialog({ title: `Import ${p.file}`, body, buttons, wide: true });
+  // Read the ticks while the dialog is open (it's removed when closed).
+  const apply = {};
+  $$(".modal [data-sugg]").forEach((cb) => {
+    apply[cb.dataset.sugg] = cb.checked;
+    cb.addEventListener("change", () => { apply[cb.dataset.sugg] = cb.checked; });
+  });
+  const k = await pending;
   if (k !== "add" && k !== "replace") return;
 
   // Step 2: save, with undo.
+  const applySettings = (r) => {
+    if (r.settings) { S.settings = r.settings; S.locations = r.locations; S.draft = null; S.dirty = false; }
+  };
   try {
-    const r = await call("import_commit", p.token, k);
+    const r = await call("import_commit", p.token, k, apply);
+    applySettings(r);
     S.month = r.month; await loadMonth();
+    if (!S.editingId) newForm();
     if (S.view !== "log") setView("log"); else render();
     let msg = `Imported ${plural(r.added, "row")} into ${monthTitle(r.month)}.`;
     if (r.replaced) msg += ` Replaced ${plural(r.replaced, "earlier row")}.`;
     if (r.skipped) msg += ` Skipped ${plural(r.skipped, "row")} you already had.`;
+    if (r.settings_changed) msg += " Your settings were updated from the sheet.";
     if (errs.length || warns.length) msg += " Flagged rows are marked in the log.";
     toast(msg, { ms: 15000, actions: [{ label: "Undo", fn: async () => {
-      try { await call("import_undo", r.undo); await loadMonth(); render(); toast("Import undone. Your rows are back as they were."); }
-      catch (e) { fail(e); }
+      try {
+        const u = await call("import_undo", r.undo);
+        applySettings(u); await loadMonth(); if (!S.editingId) newForm(); render();
+        toast(r.settings_changed ? "Import undone. Your rows and settings are back as they were." : "Import undone. Your rows are back as they were.");
+      } catch (e) { fail(e); }
     } }] });
   } catch (e) {
     await dialog({ title: "Couldn't save the import", body: `<p>${esc(e.message)}</p><p>Your existing rows weren't changed.</p>` });
@@ -1123,6 +1172,9 @@ function bindSettings() {
   $("#s-browse").onclick = async () => {
     try { const r = await call("choose_folder"); if (r.path) { d.export_dir = r.path; markDirty(); rerenderSettings(); } } catch (e) { fail(e); }
   };
+  $$("[data-setup-import]").forEach((b) => { b.onclick = () => (S.dirty
+    ? dialog({ title: "Save your changes first", body: "<p>You have unsaved changes in Settings. Click <b>Save settings</b> or <b>Discard</b>, then import.</p>" })
+    : importFlow()); });
   $("#s-export").onclick = exportSettingsFlow;
   $("#s-import").onclick = importSettingsFlow;
   $("#s-discard").onclick = () => { S.dirty = false; S.draft = null; renderSettings(); };

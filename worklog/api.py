@@ -283,26 +283,37 @@ class Api:
                          "begin": core.fmt_time(e["begin"]), "end": core.fmt_time(e["end"]),
                          "duplicate": importer.entry_key(e) in existing})
         token = core.new_id()
-        self._pending_import = {"token": token, "month": target, "entries": data["entries"]}
+        self._pending_import = {"token": token, "month": target, "entries": data["entries"],
+                                "suggestions": data["suggestions"]}
         counts = {lvl: sum(i["level"] == lvl for i in data["issues"]) for lvl in ("error", "warn", "info")}
         return {"token": token, "file": data["file"], "sheet": data["sheet"], "month": target,
                 "title": core.month_title(target), "rows": rows, "issues": data["issues"], "counts": counts,
                 "existing": len(self._store.month_entries(target)),
-                "duplicates": sum(r["duplicate"] for r in rows)}
+                "duplicates": sum(r["duplicate"] for r in rows), "suggestions": data["suggestions"]}
 
     @_safe
-    def import_commit(self, token: str, mode: str = "add"):
+    def import_commit(self, token: str, mode: str = "add", apply: dict | None = None):
         """Step 2: save the checked rows. mode 'add' skips rows already in the
-        month; 'replace' swaps out the month's rows. A backup is kept and the
-        import can be undone."""
+        month; 'replace' swaps out the month's rows. `apply` picks which settings
+        suggestions to add (schools, home, legs, places, name). Backups are kept
+        and the whole import, settings included, can be undone."""
         p = self._pending_import
         if not p or p["token"] != token:
             raise ValueError("This import is no longer ready. Choose the file again.")
         if mode not in ("add", "replace"):
             raise ValueError(f"Unknown import mode '{mode}'.")
+        new_settings = None
+        if apply and any(apply.values()):
+            try:
+                new_settings = importer.apply_suggestions(self._s, p["suggestions"], apply)
+            except ValueError as ex:
+                raise ValueError(f"Couldn't add the sheet's details to your settings: {ex} Nothing was changed.") from None
         target = p["month"]
         before = copy.deepcopy(self._store.entries)
+        before_settings = copy.deepcopy(self._s)
         self._store.backup("before-import")
+        if new_settings is not None:
+            self._store.backup("settings-before-import", before_settings)
         existing = self._store.month_entries(target)
         if mode == "replace":
             ids = {e["id"] for e in existing}
@@ -317,20 +328,31 @@ class Api:
             if importer.entry_key(e) in keys:
                 skipped += 1
                 continue
-            e = {k: v for k, v in e.items() if k != "_row"}
+            e = {k: v for k, v in e.items() if not k.startswith("_")}
             e.update(id=core.new_id(), sheet_month=target, employee_id=self._s["active_employee"], created=now)
             new.append(e)
             added += 1
         self._store.entries = new
         try:
             self._store.save_entries()
+            if new_settings is not None:
+                self._store.settings = new_settings
+                self._store.save_settings()
         except OSError as ex:
-            self._store.entries = before   # all or nothing
-            raise ValueError(f"Couldn't save the imported rows ({ex.strerror or ex}). Nothing was changed.") from None
+            self._store.entries, self._store.settings = before, before_settings   # all or nothing
+            try:
+                self._store.save_entries()
+                self._store.save_settings()
+            except OSError:
+                pass
+            raise ValueError(f"Couldn't save the import ({ex.strerror or ex}). Nothing was changed.") from None
         self._pending_import = None
-        self._undo_import = {"token": core.new_id(), "entries": before}
+        self._undo_import = {"token": core.new_id(), "entries": before,
+                             "settings": before_settings if new_settings is not None else None}
         return {"month": target, "added": added, "skipped": skipped,
-                "replaced": len(existing) if mode == "replace" else 0, "undo": self._undo_import["token"]}
+                "replaced": len(existing) if mode == "replace" else 0, "undo": self._undo_import["token"],
+                "settings_changed": new_settings is not None,
+                "settings": self._s, "locations": core.all_locations(self._s)}
 
     @_safe
     def import_undo(self, token: str):
@@ -341,8 +363,11 @@ class Api:
         self._store.backup("before-undo")
         self._store.entries = u["entries"]
         self._store.save_entries()
+        if u.get("settings") is not None:
+            self._store.settings = u["settings"]
+            self._store.save_settings()
         self._undo_import = None
-        return {"ok": True}
+        return {"ok": True, "settings": self._s, "locations": core.all_locations(self._s)}
 
     # ----------------------------------------------------------- preview --
     def _preview(self, entries, month, calc):

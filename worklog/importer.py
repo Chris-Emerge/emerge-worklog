@@ -12,6 +12,7 @@ Issue levels:
 """
 from __future__ import annotations
 
+import copy
 import math
 import re
 import zipfile
@@ -211,8 +212,8 @@ def read_workbook(path, settings: dict, fallback_month: str | None = None) -> di
     ws, wf = vals_wb[title], forms_wb[title]
     issues: list[dict] = []
 
-    def add(level, text, row=None, cell=None):
-        issues.append({"level": level, "row": row, "cell": cell, "text": text})
+    def add(level, text, row=None, cell=None, **extra):
+        issues.append({"level": level, "row": row, "cell": cell, "text": text, **extra})
 
     # ---- find the data rows (stop at the totals block)
     raw_rows, found_totals = [], False
@@ -272,7 +273,8 @@ def read_workbook(path, settings: dict, fallback_month: str | None = None) -> di
                 school = fixed
             else:
                 add("warn", f"{where('school')}: \"{school}\" isn't in your school list. Payroll needs the exact "
-                            "name, so add it in Settings or fix this row after importing.", r, cell("school"))
+                            "name, so add it in Settings or fix this row after importing.", r, cell("school"),
+                    school=school)
         e["school"] = school
 
         for f in ("dep_from", "arr_where", "ret_from", "ret_where"):
@@ -312,6 +314,7 @@ def read_workbook(path, settings: dict, fallback_month: str | None = None) -> di
                     r, f"{col}{r}")
         e["_row"] = r
         e["_unreadable"] = unreadable
+        e["_personel"] = person
         entries.append(e)
 
     # ---- which month
@@ -331,11 +334,17 @@ def read_workbook(path, settings: dict, fallback_month: str | None = None) -> di
             add("warn", f"Neither the Start Date (O1) nor the rows have readable dates, so these rows go into "
                         f"{core.month_title(month)}.")
 
+    suggestions = suggest_settings(entries, settings, _text(ws["A2"].value))
+    new_home = (suggestions.get("home") or {}).get("to")
+
     # ---- row-level checks the month log would show anyway
     for e in entries:
         for w in core.entry_warnings(e, settings, month, entries):
             if w.startswith("School '") or w == "No date.":
                 continue  # already reported above
+            if new_home and w.startswith(f"Next stop is {new_home} but"):
+                add("warn", f"Row {e['_row']}: {w}", e["_row"], home=new_home)  # fixed by the home suggestion
+                continue
             if w.startswith("Missing: "):
                 left = [x for x in w[len("Missing: "):].rstrip(".").split(", ") if x not in e["_unreadable"]]
                 if not left:
@@ -355,4 +364,124 @@ def read_workbook(path, settings: dict, fallback_month: str | None = None) -> di
 
     order = {"error": 0, "warn": 1, "info": 2}
     issues.sort(key=lambda i: (order[i["level"]], i["row"] or 0))
-    return {"file": Path(path).name, "sheet": title, "month": month, "entries": entries, "issues": issues}
+    return {"file": Path(path).name, "sheet": title, "month": month, "entries": entries, "issues": issues,
+            "suggestions": suggestions}
+
+
+# ------------------------------------------- learn settings from the sheet --
+
+MONTHS = "January|February|March|April|May|June|July|August|September|October|November|December"
+TITLE_RE = re.compile(rf"^(?P<name>.+?)\s+(?:{MONTHS})\s+\d{{4}}\s+Worklog$", re.I)
+
+
+def _pair(a, b):
+    return frozenset((a, b))
+
+
+def suggest_settings(entries: list[dict], settings: dict, title: str = "") -> dict:
+    """Schools, home, places, mileage and name that the sheet has but Settings
+    doesn't. Nothing here is applied until the user ticks it."""
+    notes = []
+    known_schools = {s["name"] for s in settings["schools"]}
+
+    # Schools: the place you arrive at is the school's location.
+    seen = {}
+    for e in entries:
+        if e["school"] and e["school"] not in known_schools:
+            seen.setdefault(e["school"], Counter())[e["arr_where"] or e["school"]] += 1
+    schools = []
+    for name, locs in seen.items():
+        loc = locs.most_common(1)[0][0]
+        if len(locs) > 1:
+            notes.append(f"{name} arrives at more than one place in the sheet. Using \"{loc}\", the most common.")
+        schools.append({"name": name, "location": loc})
+    school_locs = {s["location"] for s in settings["schools"]} | {s["location"] for s in schools}
+
+    # Home: the place days start from and end at that isn't a school.
+    my_home = settings["home_location"]
+    ends = Counter()
+    for e in entries:
+        for loc in (e["dep_from"], e["ret_where"]):
+            if loc and loc not in school_locs:
+                ends[loc] += 1
+    home = None
+    if ends and my_home not in ends:
+        cand = ends.most_common(1)[0][0]
+        if cand != my_home:
+            home = {"from": my_home, "to": cand}
+    eff_home = home["to"] if home else my_home
+
+    def as_mine(loc):   # my table under the sheet's home name
+        return eff_home if loc == my_home else loc
+    my_legs = {_pair(as_mine(d["a"]), as_mine(d["b"])): d["miles"] for d in settings["distances"]}
+
+    # Mileage: every leg with miles on it.
+    found, first = {}, {}
+    for e in entries:
+        for a, b, m in ((e["dep_from"], e["arr_where"], e["miles_out"]), (e["ret_from"], e["ret_where"], e["miles_ret"])):
+            if a and b and a != b and isinstance(m, int) and not isinstance(m, bool) and m > 0:
+                found.setdefault(_pair(a, b), Counter())[m] += 1
+                first.setdefault(_pair(a, b), (a, b))
+    legs = []
+    for key, counts in found.items():
+        a, b = first[key]
+        m = counts.most_common(1)[0][0]
+        if key in my_legs:
+            if my_legs[key] != m:
+                notes.append(f"Your mileage table has {my_legs[key]} miles for {a} to {b}. The sheet has {m}. "
+                             "Kept yours.")
+            continue
+        if len(counts) > 1:
+            notes.append(f"The sheet has {a} to {b} as {' and '.join(str(x) for x in sorted(counts))} miles. "
+                         f"Using {m}, the most common.")
+        legs.append({"a": a, "b": b, "miles": m})
+
+    # Other places used in the sheet that aren't a school or home.
+    known = set(core.all_locations(settings)) | school_locs | {eff_home}
+    places = []
+    for e in entries:
+        for loc in (e["dep_from"], e["arr_where"], e["ret_from"], e["ret_where"]):
+            if loc and loc not in known and loc not in places:
+                places.append(loc)
+
+    # Name, only if Settings doesn't have one yet.
+    name = None
+    emp = core.employee(settings)
+    if not (emp.get("first") and emp.get("last")):
+        m = TITLE_RE.match(title or "")
+        tokens = m.group("name").split() if m else []
+        if len(tokens) >= 2:
+            shorts = Counter(_text(e.get("_personel")) for e in entries if e.get("_personel"))
+            name = {"first": tokens[0], "last": " ".join(tokens[1:]),
+                    "short": shorts.most_common(1)[0][0] if shorts else tokens[0]}
+
+    return {"schools": schools, "home": home, "legs": legs, "places": places, "name": name, "notes": notes}
+
+
+def apply_suggestions(settings: dict, sugg: dict, choose: dict) -> dict:
+    """Settings with the ticked suggestions added (checked by clean_settings)."""
+    from . import settings_io
+    s = copy.deepcopy(settings)
+    if choose.get("home") and sugg.get("home"):
+        old, new = sugg["home"]["from"], sugg["home"]["to"]
+        s["home_location"] = new
+        for d in s["distances"]:
+            d["a"] = new if d["a"] == old else d["a"]
+            d["b"] = new if d["b"] == old else d["b"]
+    if choose.get("schools"):
+        have = {x["name"] for x in s["schools"]}
+        s["schools"] += [x for x in sugg.get("schools", []) if x["name"] not in have]
+    if choose.get("legs"):
+        for d in sugg.get("legs", []):
+            if not any({x["a"], x["b"]} == {d["a"], d["b"]} for x in s["distances"]):
+                s["distances"].append(dict(d))
+    if choose.get("places"):
+        s["extra_locations"] = s.get("extra_locations", []) + [p for p in sugg.get("places", [])
+                                                               if p not in s.get("extra_locations", [])]
+    keys = ["home_location", "schools", "distances", "extra_locations"]
+    if choose.get("name") and sugg.get("name"):
+        emp = core.employee(s)
+        emp.update(sugg["name"])
+        keys += ["employees", "active_employee"]
+    # Check only what changed, so a blank name elsewhere doesn't block adding schools.
+    return settings_io.clean_settings({k: s[k] for k in keys if k in s}, settings)

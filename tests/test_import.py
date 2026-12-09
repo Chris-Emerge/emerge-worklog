@@ -18,7 +18,7 @@ sys.path.insert(0, str(APP))
 from worklog import core, importer  # noqa: E402
 from worklog.api import Api  # noqa: E402
 from worklog.storage import Store  # noqa: E402
-from tests.fixture import MONTH, CONTINUE_REST, SETTINGS  # noqa: E402
+from tests.fixture import MONTH, CONTINUE_REST, SETTINGS, HOME, LOC  # noqa: E402
 from tests.test_worklog import REFERENCE  # noqa: E402
 
 
@@ -216,7 +216,7 @@ class SaveAndUndo(Base):
         self.assertEqual((r["added"], r["replaced"]), (7, 7))
         self.assertNotEqual({e["id"] for e in api._store.entries}, {e["id"] for e in before})
         self.assertTrue(list((api._store.root / "backups").glob("before-import-*.json")))
-        self.assertEqual(api.import_undo(r["undo"]), {"ok": True})
+        self.assertTrue(api.import_undo(r["undo"])["ok"])
         self.assertEqual(api._store.entries, before)
         self.assertEqual(Store(api._store.root).entries, before)   # saved to disk too
         self.assertIn("nothing to undo", api.import_undo(r["undo"])["error"])
@@ -235,8 +235,104 @@ class SaveAndUndo(Base):
         self.assertIn("disk on fire", (api._store.root / "error.log").read_text(encoding="utf-8"))
 
 
+class LearnSettings(Base):
+    """A brand-new user imports a past worklog and lets it fill in Settings."""
+
+    def blank_api(self, name):
+        store = Store(self.tmp / name)
+        store.settings = copy.deepcopy(core.DEFAULT_SETTINGS)
+        store.settings["export_dir"] = str(self.tmp / name / "out")
+        return Api(store)
+
+    def test_suggestions_from_a_full_month(self):
+        api = self.blank_api("fresh")
+        p = self.preview(self.clean, api)
+        sg = p["suggestions"]
+        self.assertEqual(sg["name"], {"first": "employee_first", "last": "employee_last", "short": "employee_name"})
+        self.assertEqual(sorted((s["name"], s["location"]) for s in sg["schools"]),
+                         sorted((s["name"], s["location"]) for s in SETTINGS["schools"]))
+        self.assertEqual(sg["home"], {"from": "Home", "to": HOME})
+        self.assertEqual({(frozenset((d["a"], d["b"])), d["miles"]) for d in sg["legs"]},
+                         {(frozenset((d["a"], d["b"])), d["miles"]) for d in SETTINGS["distances"]})
+        self.assertEqual(sg["places"], [])
+        school_warns = [i for i in p["issues"] if i.get("school")]
+        self.assertEqual(len(school_warns), 7)            # each row's school is new; adding them fixes these
+        home_warns = [i for i in p["issues"] if i.get("home")]
+        self.assertEqual(len(home_warns), 6)              # "next stop" home rows; the home suggestion fixes these
+        other = [i for i in p["issues"] if i["level"] == "warn" and not i.get("school") and not i.get("home")]
+        self.assertEqual(other, [])                       # nothing else to check for a clean sheet
+
+    def test_apply_everything_then_undo(self):
+        api = self.blank_api("apply")
+        before = copy.deepcopy(api._s)
+        p = self.preview(self.clean, api)
+        r = api.import_commit(p["token"], "add", {"name": True, "schools": True, "home": True, "legs": True, "places": True})
+        self.assertNotIn("error", r, r.get("error"))
+        self.assertTrue(r["settings_changed"])
+        s = Store(self.tmp / "apply").settings                  # saved to disk
+        self.assertEqual(core.employee(s)["first"], "employee_first")
+        self.assertEqual(s["home_location"], HOME)
+        self.assertEqual(len(s["schools"]), 5)
+        self.assertEqual(core.lookup_miles(s, HOME, LOC["school5"]), 112)
+        self.assertEqual(api.month_view("2026-12")["warning_count"], 0)   # rows now match settings
+        self.assertTrue(list((self.tmp / "apply" / "backups").glob("settings-before-import-*.json")))
+        api.import_undo(r["undo"])
+        self.assertEqual(api._s, before)
+        self.assertEqual(Store(self.tmp / "apply").settings, before)
+        self.assertEqual(Store(self.tmp / "apply").entries, [])
+
+    def test_only_ticked_items_are_applied(self):
+        api = self.blank_api("partial")
+        p = self.preview(self.clean, api)
+        api.import_commit(p["token"], "add", {"schools": True})
+        s = api._s
+        self.assertEqual(len(s["schools"]), 5)
+        self.assertEqual(s["distances"], [])
+        self.assertEqual(s["home_location"], "Home")
+        self.assertEqual(core.employee(s)["first"], "")
+
+    def test_nothing_ticked_leaves_settings_alone(self):
+        api = self.blank_api("none")
+        before = copy.deepcopy(api._s)
+        p = self.preview(self.clean, api)
+        r = api.import_commit(p["token"], "add", {"schools": False, "legs": False})
+        self.assertFalse(r["settings_changed"])
+        self.assertEqual(api._s, before)
+
+    def test_existing_settings_get_only_whats_missing(self):
+        mine = copy.deepcopy(SETTINGS)
+        mine["schools"] = mine["schools"][:3]
+        mine["distances"] = [d for d in mine["distances"] if d["miles"] != 112]
+        mine["distances"][0]["miles"] = 7                      # differs from the sheet's 6
+        api = self.blank_api("mine"); api._store.settings = mine
+        sg = self.preview(self.clean, api)["suggestions"]
+        self.assertIsNone(sg["name"])                           # already have a name
+        self.assertIsNone(sg["home"])
+        self.assertEqual(sorted(s["name"] for s in sg["schools"]), ["school4", "school5"])
+        self.assertEqual([(d["miles"]) for d in sg["legs"]], [112])
+        self.assertTrue(any("has 7 miles" in n and "Kept yours" in n for n in sg["notes"]))
+
+
 @unittest.skipUnless(REFERENCE and REFERENCE.exists(), "CEO-approved workbook not available on this machine")
 class RealWorkbook(unittest.TestCase):
+    def test_learns_the_same_settings_as_the_local_defaults(self):
+        """A blank install importing the real December sheet ends up with the
+        same schools, home and mileage as the hand-made local defaults."""
+        local = APP / "worklog" / "assets" / "defaults.local.json"
+        if not local.exists():
+            self.skipTest("no local defaults to compare with")
+        import json
+        want = json.loads(local.read_text(encoding="utf-8"))
+        data = importer.read_workbook(REFERENCE, copy.deepcopy(core.DEFAULT_SETTINGS), "2026-12")
+        sg = data["suggestions"]
+        self.assertEqual(sorted((s["name"], s["location"]) for s in sg["schools"]),
+                         sorted((s["name"], s["location"]) for s in want["schools"]))
+        self.assertEqual(sg["home"]["to"], want["home_location"])
+        self.assertEqual({(frozenset((d["a"], d["b"])), d["miles"]) for d in sg["legs"]},
+                         {(frozenset((d["a"], d["b"])), d["miles"]) for d in want["distances"]})
+        e = want["employees"][0]
+        self.assertEqual(sg["name"], {"first": e["first"], "last": e["last"], "short": e["short"]})
+
     def test_reference_imports_and_flags_the_november_row(self):
         settings = copy.deepcopy(SETTINGS)
         data = importer.read_workbook(REFERENCE, settings, "2026-12")
