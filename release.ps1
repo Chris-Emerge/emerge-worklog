@@ -24,7 +24,7 @@ Compress-Archive -Path $folder -DestinationPath $zip
 $notes = @"
 **Download ``Emerge-Worklog-$tag.zip`` below**, then:
 
-1. Right-click the ZIP and choose **Extract All…** (put it somewhere like Documents).
+1. Right-click the ZIP and choose **Extract All** (put it somewhere like Documents).
 2. Open the extracted **Emerge Worklog** folder and double-click **Emerge Worklog.exe**.
 3. First launch opens **Settings**: enter your name, your schools (exactly as payroll codes them) and your mileage, then **Save settings**.
 
