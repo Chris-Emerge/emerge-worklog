@@ -48,6 +48,10 @@ sys.exit(0 if ok else 1)
 EOF
 rm -rf "$TMP"
 
+# Stop here if the app's signature is broken, rather than shipping an app
+# that macOS would call "damaged".
+codesign --verify --deep --strict --verbose=2 "$APP"
+
 # ditto keeps the app's signature intact (plain zip can break it).
 ditto -c -k --keepParent "$APP" "release-mac/Emerge-Worklog-Mac.zip"
 echo "Built: release-mac/Emerge-Worklog-Mac.zip"
