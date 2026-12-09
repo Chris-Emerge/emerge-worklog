@@ -162,8 +162,12 @@ function blankForm(dateIso) {
     id: "", date: dateIso || defaultDate(), school: "", dep_time: null, dep_from: home(),
     arr_time: null, arr_where: "", miles_out: null, begin: null, activities: "", end: null,
     ret_dep: null, ret_from: "", ret_arr: null, ret_where: home(), miles_ret: null, no_travel: false,
+    wfh: false, next_wfh: false,
   };
 }
+
+// A leg that doesn't go anywhere (home to home) has no miles.
+function samePlace(a, b) { return !!a && a === b; }
 
 function newForm(dateIso) {
   badTimes.clear();
@@ -184,24 +188,27 @@ function loadDraft(d) {
 
 function loadEntry(e) {
   badTimes.clear();
-  S.form = clone(e);
+  S.form = Object.assign(blankForm(e.date), clone(e));
+  S.form.wfh = !!e.wfh || e.arr_where === home();
+  S.form.next_wfh = false;
   S.editingId = e.id;
   S.touched = Object.fromEntries(TIME_FIELDS.map((f) => [f, true]));
   S.chained = e.miles_out == null && e.dep_from && e.dep_from !== home();
-  const autoOut = S.chained ? null : lookupMiles(e.dep_from, e.arr_where);
-  const autoRet = lookupMiles(e.ret_from || e.arr_where, e.ret_where);
+  const autoOut = S.chained || samePlace(e.dep_from, e.arr_where) ? null : lookupMiles(e.dep_from, e.arr_where);
+  const autoRet = samePlace(e.ret_from || e.arr_where, e.ret_where) ? null : lookupMiles(e.ret_from || e.arr_where, e.ret_where);
   S.overridden = { out: !S.chained && e.miles_out !== autoOut, ret: e.miles_ret !== "N/A" && e.miles_ret !== autoRet };
   S.remember = { out: false, ret: false };
 }
 
 function recalcMiles() {
   const f = S.form;
-  f.arr_where = schoolLoc(f.school) || f.arr_where;
+  f.arr_where = f.wfh ? home() : (schoolLoc(f.school) || f.arr_where);
   f.ret_from = f.arr_where;
-  if (!S.overridden.out) f.miles_out = S.chained ? null : lookupMiles(f.dep_from, f.arr_where);
+  if (f.wfh) f.next_wfh = false;
+  if (!S.overridden.out) f.miles_out = S.chained || samePlace(f.dep_from, f.arr_where) ? null : lookupMiles(f.dep_from, f.arr_where);
   if (f.no_travel) { f.miles_ret = "N/A"; return; }
   if (f.miles_ret === "N/A") f.miles_ret = null;
-  if (!S.overridden.ret) f.miles_ret = lookupMiles(f.ret_from, f.ret_where);
+  if (!S.overridden.ret) f.miles_ret = samePlace(f.ret_from, f.ret_where) ? null : lookupMiles(f.ret_from, f.ret_where);
 }
 
 function prevMinutes(field) {
@@ -315,6 +322,7 @@ function milesHelp(which) {
   const f = S.form;
   if (which === "out") {
     if (S.chained) return `<span>Counted on the previous row</span>`;
+    if (samePlace(f.dep_from, f.arr_where)) return "<span>Same place, so no miles</span>";
     const auto = lookupMiles(f.dep_from, f.arr_where);
     if (S.overridden.out) return `<span>Edited</span> <button class="linkbtn" data-reset="out">Use ${auto ?? "table"}</button>`;
     if (!f.arr_where) return "<span>Pick a school</span>";
@@ -322,6 +330,7 @@ function milesHelp(which) {
     return "<span>From mileage table</span>";
   }
   if (f.no_travel) return "<span>No travel</span>";
+  if (samePlace(f.ret_from, f.ret_where)) return "<span>Same place, so no miles</span>";
   const auto = lookupMiles(f.ret_from, f.ret_where);
   if (S.overridden.ret) return `<span>Edited</span> <button class="linkbtn" data-reset="ret">Use ${auto ?? "table"}</button>`;
   if (!f.ret_from) return "<span>Pick a school</span>";
@@ -361,6 +370,9 @@ function renderEntry() {
   const schools = S.settings.schools;
   const nextIsSchool = f.ret_where && f.ret_where !== home() && !f.no_travel;
   const nextName = schoolAt(f.ret_where) || f.ret_where;
+  const nextWfh = !nextIsSchool && f.next_wfh && !f.wfh && !f.no_travel;
+  const nextLabel = nextIsSchool ? nextName : (nextWfh ? "work-from-home" : "");
+  const outSame = samePlace(f.dep_from, f.arr_where), retSame = samePlace(f.ret_from, f.ret_where);
   const locOpts = (sel) => S.locations.map((l) => `<option ${l === sel ? "selected" : ""}>${esc(l)}</option>`).join("")
     + (sel && !S.locations.includes(sel) ? `<option selected>${esc(sel)}</option>` : "");
 
@@ -391,12 +403,13 @@ function renderEntry() {
       <div class="step">
         <div class="step-dot">2</div>
         <div>
-          <div class="step-title">School <span class="hint">${f.arr_where ? "→ " + esc(f.arr_where) : "Exact name as coded for payroll"}</span></div>
+          <div class="step-title">School <span class="hint">${f.wfh ? "→ " + esc(home()) + " (working from home)" : f.arr_where ? "→ " + esc(f.arr_where) : "Exact name as coded for payroll"}</span>
+            <label class="check right ${f.no_travel ? "hidden" : ""}" title="The school is who you worked for. The place is your home."><input type="checkbox" id="f-wfh" ${f.wfh ? "checked" : ""}> Work from home</label></div>
           <div class="pills" id="school-pills">${schools.map((s) => `<button class="pill ${s.name === f.school ? "active" : ""}" data-school="${esc(s.name)}">${esc(s.name)}</button>`).join("")}</div>
           <div class="grid g4 ${f.no_travel ? "hidden" : ""}" style="margin-top:14px">
             ${timeInput("arr_time", "Time arrived")}
             <div class="field"><label for="f-miles_out">Miles traveled</label>
-              <input class="input" id="f-miles_out" inputmode="decimal" value="${esc(f.miles_out ?? "")}" ${S.chained ? "disabled" : ""} placeholder="${S.chained ? "—" : "0"}">
+              <input class="input" id="f-miles_out" inputmode="decimal" value="${esc(f.miles_out ?? "")}" ${S.chained || outSame ? "disabled" : ""} placeholder="${S.chained || outSame ? "—" : "0"}">
               <div class="help" id="mh-out">${milesHelp("out")}</div></div>
           </div>
         </div>
@@ -421,14 +434,15 @@ function renderEntry() {
         <div>
           <div class="step-title">Next stop <span class="hint">Home, or another school on a multi-school day</span></div>
           <div class="pills" id="next-pills">
-            <button class="pill home ${f.ret_where === home() ? "active" : ""}" data-next="${esc(home())}">Home</button>
-            ${schools.filter((s) => s.name !== f.school).map((s) => `<button class="pill ${s.location === f.ret_where ? "active" : ""}" data-next="${esc(s.location)}">${esc(s.name)}</button>`).join("")}
+            <button class="pill home ${f.ret_where === home() && !nextWfh ? "active" : ""}" data-next="${esc(home())}">Home</button>
+            ${f.wfh ? "" : `<button class="pill home ${nextWfh ? "active" : ""}" data-next-wfh title="Head home and keep working from there">Work from home</button>`}
+            ${schools.filter((s) => f.wfh || s.name !== f.school).map((s) => `<button class="pill ${s.location === f.ret_where ? "active" : ""}" data-next="${esc(s.location)}">${esc(s.name)}</button>`).join("")}
           </div>
           <div class="grid g4" style="margin-top:14px">
             ${timeInput("ret_dep", "Departed (return)")}
             ${timeInput("ret_arr", nextIsSchool ? `Arrived at ${esc(nextName)}` : "Arrived home")}
             <div class="field"><label for="f-miles_ret">Miles traveled</label>
-              <input class="input" id="f-miles_ret" inputmode="decimal" value="${esc(f.miles_ret === "N/A" ? "" : f.miles_ret ?? "")}" placeholder="0">
+              <input class="input" id="f-miles_ret" inputmode="decimal" value="${esc(f.miles_ret === "N/A" ? "" : f.miles_ret ?? "")}" ${retSame ? 'disabled placeholder="—"' : 'placeholder="0"'}>
               <div class="help" id="mh-ret">${milesHelp("ret")}</div></div>
             <div class="field"><label>Arrived where</label><div class="readonly-pill" title="${esc(f.ret_where)}">${esc(f.ret_where)}</div><div class="help"></div></div>
           </div>
@@ -439,9 +453,9 @@ function renderEntry() {
         ${editing ? `<button class="btn danger" id="delete-entry">${ICON.trash} Delete</button>` : `<button class="btn ghost" id="clear-form">Clear</button>`}
         <span class="help" style="color:var(--muted);font-size:12px">Ctrl+S to save</span>
         <div class="spacer"></div>
-        ${nextIsSchool
+        ${nextLabel
           ? `<button class="btn" id="save-only">${editing ? "Update only" : "Save only"}</button>
-             <button class="btn primary" id="save-next">${editing ? "Update" : "Save"} &amp; start ${esc(nextName)} row ${ICON.next}</button>`
+             <button class="btn primary" id="save-next">${editing ? "Update" : "Save"} &amp; start ${esc(nextLabel)} row ${ICON.next}</button>`
           : `<button class="btn primary" id="save-entry">${ICON.ok} ${editing ? "Update entry" : "Save entry"}</button>`}
       </div>
     </div>
@@ -504,18 +518,28 @@ function bindEntry() {
   if (ch) ch.addEventListener("change", (ev) => { S.chained = ev.target.checked; S.overridden.out = false; recalcMiles(); renderEntryKeepScroll(); });
   $("#f-no_travel").addEventListener("change", (ev) => {
     f.no_travel = ev.target.checked;
+    if (f.no_travel) { f.wfh = false; f.next_wfh = false; }
     if (!f.no_travel && f.miles_ret === "N/A") f.miles_ret = null;
     S.overridden.ret = false; recalcMiles(); renderEntryKeepScroll();
   });
 
   $$("[data-school]").forEach((b) => b.addEventListener("click", () => {
     f.school = b.dataset.school;
-    if (f.ret_where === schoolLoc(f.school)) f.ret_where = home();
+    if (!f.wfh && f.ret_where === schoolLoc(f.school)) f.ret_where = home();
     S.overridden = { out: false, ret: false }; recalcMiles(); renderEntryKeepScroll();
   }));
   $$("[data-next]").forEach((b) => b.addEventListener("click", () => {
-    f.ret_where = b.dataset.next; S.overridden.ret = false; recalcMiles(); renderEntryKeepScroll();
+    f.ret_where = b.dataset.next; f.next_wfh = false; S.overridden.ret = false; recalcMiles(); renderEntryKeepScroll();
   }));
+  const nw = $("[data-next-wfh]");
+  if (nw) nw.addEventListener("click", () => {
+    f.ret_where = home(); f.next_wfh = true; S.overridden.ret = false; recalcMiles(); renderEntryKeepScroll();
+  });
+  $("#f-wfh").addEventListener("change", (ev) => {
+    f.wfh = ev.target.checked;
+    if (f.wfh) { f.no_travel = false; f.next_wfh = false; }
+    S.overridden = { out: false, ret: false }; recalcMiles(); renderEntryKeepScroll();
+  });
 
   const milesInput = (id, key, which) => {
     const el = $(id);
@@ -650,7 +674,10 @@ function collect() {
   raw.id = S.editingId || "";
   raw.no_travel = !!f.no_travel;
   if (f.no_travel) { raw.miles_ret = "N/A"; }
-  if (S.chained) raw.miles_out = null;
+  if (S.chained || samePlace(f.dep_from, f.arr_where)) raw.miles_out = null;
+  if (!f.no_travel && samePlace(f.ret_from, f.ret_where)) raw.miles_ret = null;
+  raw.wfh = !!f.wfh;
+  raw.next_wfh = !!f.next_wfh && !f.wfh;
   delete raw.chained;
   return raw;
 }
@@ -664,7 +691,7 @@ function renderDayList() {
     const e = r.entry;
     const open = e.ret_where && e.ret_where !== home() && !same.some((o) => o.entry.dep_from === e.ret_from && o.entry.arr_where === e.ret_where);
     return `<div class="day-item"><div style="flex:1;min-width:0"><div class="school">${esc(e.school)}</div>
-      <div class="route">${fmtShort(e.begin)}–${fmtShort(e.end)}, then ${esc(schoolAt(e.ret_where) || "Home")}</div></div>
+      <div class="route">${e.wfh ? "From home, " : ""}${fmtShort(e.begin)}–${fmtShort(e.end)}, then ${esc(schoolAt(e.ret_where) || "Home")}</div></div>
       ${open ? `<button class="btn sm" data-continue="${e.id}">Start ${esc(schoolAt(e.ret_where))} row</button>` : ""}
       ${e.id !== S.editingId ? `<button class="btn sm ghost icon" title="Edit" data-edit="${e.id}">${ICON.edit}</button>` : ""}</div>`;
   }).join("")}</div>`;
@@ -732,7 +759,7 @@ function renderLog() {
       const e = r.entry, newDay = i > 0 && rows[i - 1].entry.date !== e.date;
       const miles = [e.miles_out, e.miles_ret].filter((m) => typeof m === "number").reduce((a, b) => a + b, 0);
       const route = e.no_travel ? `<span class="muted">No travel</span>`
-        : `${esc(shortLoc(e.dep_from))}<span class="arrow">→</span>${esc(e.school)}<span class="arrow">→</span>${esc(shortLoc(e.ret_where))}`;
+        : `${esc(shortLoc(e.dep_from))}<span class="arrow">→</span>${esc(e.school)}${e.wfh ? ` <span class="muted">(from home)</span>` : ""}<span class="arrow">→</span>${esc(shortLoc(e.ret_where))}`;
       return `<tr class="${newDay ? "new-day" : ""}" data-row="${e.id}" style="cursor:pointer">
         <td class="sheet-row-no">${r.sheet_row}</td>
         <td><b style="white-space:nowrap">${esc(fmtDay(e.date))}</b>${r.warnings.length ? r.warnings.map((w) => `<div class="row-warn">${ICON.warn}<span>${esc(w)}</span></div>`).join("") : ""}</td>

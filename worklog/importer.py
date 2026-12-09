@@ -384,17 +384,39 @@ def suggest_settings(entries: list[dict], settings: dict, title: str = "") -> di
     notes = []
     known_schools = {s["name"] for s in settings["schools"]}
 
+    # Likely home: where each day starts and ends. Work-from-home rows arrive
+    # there too, so it must not be learned as a school's location.
+    day_ends = Counter()
+    by_date = {}
+    for e in entries:
+        by_date.setdefault(e["date"], []).append(e)
+    for rows in by_date.values():
+        rows = core.sort_entries(rows)
+        if rows[0]["dep_from"]:
+            day_ends[rows[0]["dep_from"]] += 1
+        if rows[-1]["ret_where"]:
+            day_ends[rows[-1]["ret_where"]] += 1
+    my_home = settings["home_location"]
+    likely_home = my_home if my_home in day_ends else (day_ends.most_common(1)[0][0] if day_ends else None)
+
     # Schools: the place you arrive at is the school's location.
-    seen = {}
+    seen, home_only = {}, set()
     for e in entries:
         if e["school"] and e["school"] not in known_schools:
-            seen.setdefault(e["school"], Counter())[e["arr_where"] or e["school"]] += 1
+            loc = e["arr_where"] or e["school"]
+            if loc == likely_home or e.get("wfh"):
+                home_only.add(e["school"])
+                continue
+            seen.setdefault(e["school"], Counter())[loc] += 1
     schools = []
     for name, locs in seen.items():
         loc = locs.most_common(1)[0][0]
         if len(locs) > 1:
             notes.append(f"{name} arrives at more than one place in the sheet. Using \"{loc}\", the most common.")
         schools.append({"name": name, "location": loc})
+    for name in sorted(home_only - set(seen)):
+        notes.append(f"{name} only appears on work-from-home rows, so its location couldn't be learned. "
+                     "Add it in Settings.")
     school_locs = {s["location"] for s in settings["schools"]} | {s["location"] for s in schools}
 
     # Home: the place days start from and end at that isn't a school.

@@ -140,8 +140,12 @@ class Api:
             self._store.save_settings()
         self._store.upsert(e)
         nxt = None
-        if e["ret_where"] and e["ret_where"] != self._s["home_location"] and e["miles_ret"] != core.NA:
-            nxt = core.draft_next(e, self._s)
+        home = self._s["home_location"]
+        if e["miles_ret"] != core.NA and e["ret_where"]:
+            if e["ret_where"] != home:
+                nxt = core.draft_next(e, self._s)
+            elif raw.get("next_wfh") and not e["wfh"]:
+                nxt = core.draft_next(e, self._s, wfh=True)   # headed home to keep working
         return {"entry": e, "next": nxt, "view": self.month_view(month)}
 
     @_safe
@@ -150,8 +154,8 @@ class Api:
         return self.month_view(month)
 
     @_safe
-    def draft_next(self, raw: dict):
-        return core.draft_next(core.normalize_entry(raw, self._s), self._s)
+    def draft_next(self, raw: dict, wfh: bool = False):
+        return core.draft_next(core.normalize_entry(raw, self._s), self._s, wfh=wfh)
 
     # ---------------------------------------------------------- settings --
     @_safe

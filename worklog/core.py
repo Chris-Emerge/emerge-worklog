@@ -230,7 +230,7 @@ def blank_entry() -> dict:
         "dep_time": None, "dep_from": "", "arr_time": None, "arr_where": "",
         "miles_out": None, "begin": None, "activities": "", "end": None,
         "ret_dep": None, "ret_from": "", "ret_arr": None, "ret_where": "",
-        "miles_ret": None, "no_travel": False,
+        "miles_ret": None, "no_travel": False, "wfh": False,
     }
 
 
@@ -254,6 +254,13 @@ def normalize_entry(raw: dict, settings: dict) -> dict:
         if e[f] is not None:
             prev = e[f]
 
+    # Work from home: the school is who you worked for; the place is home.
+    home = settings.get("home_location", "")
+    e["wfh"] = bool(e["wfh"]) or bool(home and e["arr_where"] == home)
+    if e["wfh"]:
+        e["no_travel"] = False
+        e["arr_where"] = home
+        e["ret_from"] = home
     if not e["arr_where"] and e["school"]:
         e["arr_where"] = school_location(settings, e["school"])
     if not e["ret_from"]:
@@ -266,6 +273,11 @@ def normalize_entry(raw: dict, settings: dict) -> dict:
     elif e["miles_ret"] == NA:
         e["no_travel"] = True
     return e
+
+
+def same_place(a: str, b: str) -> bool:
+    """A leg that doesn't go anywhere (e.g. home to home) has no miles."""
+    return bool(a) and a == b
 
 
 def _clean_miles(v, label):
@@ -295,19 +307,26 @@ def sort_entries(entries: list[dict]) -> list[dict]:
     return sorted(entries, key=key)
 
 
-def draft_next(entry: dict, settings: dict) -> dict:
-    """Start the next school's row on a multi-school day (rule 6): the outbound
-    leg repeats this row's return leg with the same times and blank miles."""
+def draft_next(entry: dict, settings: dict, wfh: bool = False) -> dict:
+    """Start the next row on a multi-stop day (rule 6): the outbound leg repeats
+    this row's return leg with the same times and blank miles.
+
+    wfh=True starts a work-from-home row after heading home: same school by
+    default, and the place is home."""
     nxt = blank_entry()
-    loc = entry.get("ret_where", "")
-    school = next((s["name"] for s in settings["schools"] if s["location"] == loc), "")
+    home = settings["home_location"]
+    loc = home if wfh else entry.get("ret_where", "")
+    if wfh:
+        school = entry.get("school", "")
+    else:
+        school = next((s["name"] for s in settings["schools"] if s["location"] == loc), "")
     nxt.update({
         "sheet_month": entry.get("sheet_month", ""), "employee_id": entry.get("employee_id", ""),
         "date": entry.get("date", ""), "school": school,
         "dep_time": entry.get("ret_dep"), "dep_from": entry.get("ret_from", ""),
         "arr_time": entry.get("ret_arr"), "arr_where": loc,
         "miles_out": None, "begin": entry.get("ret_arr"),
-        "ret_from": loc, "ret_where": settings["home_location"],
+        "ret_from": loc, "ret_where": home, "wfh": wfh,
         "chained": True,
     })
     return nxt
@@ -394,10 +413,10 @@ def entry_warnings(e: dict, settings: dict, month: str, siblings: list[dict] | N
         w.append("Ended work at or before it began.")
 
     if travel:
-        if e.get("miles_ret") is None:
+        if e.get("miles_ret") is None and not same_place(e.get("ret_from"), e.get("ret_where")):
             w.append("Return miles are blank.")
         chained = _is_chained(e, siblings or [])
-        if e.get("miles_out") is None and not chained:
+        if e.get("miles_out") is None and not chained and not same_place(e.get("dep_from"), e.get("arr_where")):
             w.append("Outbound miles are blank.")
         if chained and e.get("miles_out"):
             w.append("Outbound leg was already counted on the previous row; miles should be blank.")
