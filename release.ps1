@@ -23,15 +23,26 @@ Copy-Item $exe $asset -Force
 # Notes go through a file: Windows PowerShell mangles quotes in arguments to other programs.
 $notesFile = Join-Path $env:TEMP "emerge-worklog-release-notes.md"
 $notes = @'
+### Windows
 **Download `Emerge-Worklog.exe` below and double-click it.** Nothing to install or extract.
 
 - The first time, Windows may say "Windows protected your PC". Click **More info**, then **Run anyway**.
-- First launch opens **Settings**: enter your name, your schools (exactly as payroll codes them) and your mileage, then **Save settings**.
 - Keep the file somewhere permanent (like Documents) and make a shortcut: right-click it, choose **Send to, Desktop (create shortcut)**.
+
+### Mac (2020 or newer, Apple chip)
+**Download `Emerge-Worklog-Mac.zip` below.** It appears here about 10 minutes after the release is published.
+
+1. Double-click the ZIP to unzip it, then drag **Emerge Worklog** into your **Applications** folder.
+2. Open it. The first time, macOS says it can't check the app. Click **Done** (or **OK**), open **System Settings > Privacy & Security**, scroll down and click **Open Anyway** next to Emerge Worklog, then confirm.
+3. After that it opens normally.
+
+### Everyone
+- First launch opens **Settings**. Import a past worklog to fill in your name, schools and mileage, or enter them, then **Save settings**.
 - Updating: download the new file and replace the old one. Your entries and settings are kept.
 '@
 [IO.File]::WriteAllText($notesFile, $notes)   # UTF-8 without a byte-order mark
 gh release create $tag $asset --title "Emerge Worklog $tag" --notes-file $notesFile --latest
+$created = $LASTEXITCODE -eq 0
 Remove-Item $notesFile -ErrorAction SilentlyContinue
-if ($LASTEXITCODE -ne 0) { throw "Couldn't create the GitHub release" }
-Write-Output "Released $tag"
+if (-not $created) { throw "Couldn't create the GitHub release" }
+Write-Output "Released $tag. The Mac version is being built on GitHub and will be attached in about 10 minutes."

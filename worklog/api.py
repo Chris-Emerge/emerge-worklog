@@ -9,6 +9,7 @@ import copy
 import functools
 import os
 import subprocess
+import sys
 import traceback
 from datetime import date, datetime
 from pathlib import Path
@@ -248,10 +249,18 @@ class Api:
 
     @_safe
     def open_path(self, path: str, reveal=False):
-        if reveal:
-            subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+        """Open a file, or show it in Explorer / Finder."""
+        if not Path(path).exists():
+            raise ValueError(f"Couldn't find {path}. It may have been moved or deleted.")
+        if sys.platform == "win32":
+            if reveal:
+                subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+            else:
+                os.startfile(path)
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", "-R", path] if reveal else ["open", path])
         else:
-            os.startfile(path)
+            subprocess.Popen(["xdg-open", str(Path(path).parent) if reveal else path])
         return {"ok": True}
 
     @_safe

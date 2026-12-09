@@ -1,19 +1,33 @@
-"""JSON storage in %APPDATA%\\Emerge Worklog. Writes are atomic and the
-previous version is kept as a .bak file."""
+"""JSON storage in the user's app-data folder:
+  Windows  %APPDATA%\\Emerge Worklog
+  Mac      ~/Library/Application Support/Emerge Worklog
+Writes are atomic and the previous version is kept as a .bak file."""
 from __future__ import annotations
 
 import copy
 import json
 import os
+import sys
 from pathlib import Path
 
 from .core import default_settings
 
+APP_NAME = "Emerge Worklog"
+
+
+def data_path() -> Path:
+    """Where this user's entries and settings live (not created)."""
+    if os.environ.get("EMERGE_WORKLOG_DATA"):
+        return Path(os.environ["EMERGE_WORKLOG_DATA"])
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / APP_NAME
+    if os.name == "nt":
+        return Path(os.environ.get("APPDATA", str(Path.home()))) / APP_NAME
+    return Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share"))) / APP_NAME
+
 
 def data_dir() -> Path:
-    base = os.environ.get("EMERGE_WORKLOG_DATA") or os.path.join(
-        os.environ.get("APPDATA", str(Path.home())), "Emerge Worklog")
-    p = Path(base)
+    p = data_path()
     p.mkdir(parents=True, exist_ok=True)
     return p
 

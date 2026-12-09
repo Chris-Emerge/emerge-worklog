@@ -3,6 +3,8 @@ dist/
 build/
 release/
 build-release/
+release-mac/
+build-mac/
 *.spec
 
 # Python

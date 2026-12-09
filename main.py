@@ -8,9 +8,9 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
-APP_NAME = "Emerge Worklog"
-DATA_DIR = Path(os.environ.get("EMERGE_WORKLOG_DATA") or
-                Path(os.environ.get("APPDATA", Path.home())) / APP_NAME)
+from worklog.storage import APP_NAME, data_path
+
+DATA_DIR = data_path()   # Windows %APPDATA%, Mac ~/Library/Application Support
 
 
 def resource(*parts) -> str:
@@ -55,14 +55,25 @@ def show_startup_error(exc: BaseException) -> None:
     if "Python.Runtime" in details or "clr_loader" in details:
         steps = ("Windows is blocking the app's files because they were downloaded from the internet.\n\n"
                  "Download the newest Emerge Worklog.exe from the Releases page and run that instead.")
+    elif sys.platform == "darwin":
+        steps = ("Try downloading the newest Mac version from the Releases page. If it keeps happening, "
+                 "send this message to whoever supports the app.")
     else:
         steps = ("If this keeps happening, install the Microsoft Edge WebView2 Runtime "
                  "(search for \"WebView2 Runtime\" on microsoft.com), then try again.")
     where = f"\n\nDetails were saved to:\n{log}" if log else ""
     message = f"Emerge Worklog couldn't start.\n\n{steps}{where}\n\nError: {exc}"
     try:
-        import ctypes
-        ctypes.windll.user32.MessageBoxW(None, message, APP_NAME, 0x10)  # MB_ICONERROR
+        if sys.platform == "win32":
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, message, APP_NAME, 0x10)  # MB_ICONERROR
+        elif sys.platform == "darwin":
+            import subprocess
+            quoted = message.replace("\\", "\\\\").replace('"', '\\"')
+            subprocess.run(["osascript", "-e", f'display alert "{APP_NAME}" message "{quoted}" as critical'],
+                           timeout=600)
+        else:
+            raise OSError("no dialog")
     except Exception:
         print(message, file=sys.stderr)
 
