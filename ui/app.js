@@ -986,11 +986,90 @@ function renderSettings() {
       </tbody></table>
       <button class="btn sm" id="s-add-dist" style="margin-top:8px">${ICON.plus} Add leg</button>
     </div>
+
+    <div class="card card-pad span2">
+      <h2>Backup &amp; sharing</h2>
+      <p class="sub">Save your settings to a file, to move them to a new PC or share your school list and mileage with a coworker.
+        The file holds your name, schools, locations, mileage table and rate. It doesn't include your worklog entries.</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <button class="btn" id="s-export">${ICON.download} Export settings</button>
+        <button class="btn" id="s-import">${ICON.upload} Import settings</button>
+      </div>
+    </div>
   </div>
   <div class="savebar ${S.dirty ? "" : "hidden"}" id="savebar"><span>You have unsaved changes.</span><div class="spacer"></div>
     <button class="btn" id="s-discard">Discard</button><button class="btn primary" id="s-save">${ICON.ok} Save settings</button></div>`;
 
   bindSettings();
+}
+
+async function exportSettingsFlow() {
+  if (S.dirty) {
+    await dialog({ title: "Save your changes first", body: "<p>You have unsaved changes in Settings. Click <b>Save settings</b> or <b>Discard</b>, then export.</p>" });
+    return;
+  }
+  try {
+    const r = await call("export_settings");
+    if (r.cancelled) return;
+    toast(`Settings saved to ${r.path}`, { actions: [{ label: "Show in folder", fn: () => call("open_path", r.path, true).catch(fail) }] });
+  } catch (e) {
+    await dialog({ title: "Couldn't export settings", body: `<p>${esc(e.message)}</p>` });
+  }
+}
+
+async function importSettingsFlow() {
+  if (S.dirty) {
+    await dialog({ title: "Save your changes first", body: "<p>You have unsaved changes in Settings. Click <b>Save settings</b> or <b>Discard</b>, then import.</p>" });
+    return;
+  }
+  let p;
+  try {
+    p = await call("settings_import_preview");
+  } catch (e) {
+    await dialog({ title: "Couldn't import that file", body: `<p>${esc(e.message)}</p>` });
+    return;
+  }
+  if (p.cancelled) return;
+  await reviewSettingsImport(p);
+}
+
+async function reviewSettingsImport(p) {
+  const lines = (items) => items.length
+    ? `<ul class="warnings imp-list">${items.map((t) => `<li class="info">${ICON.ok}<span>${esc(t)}</span></li>`).join("")}</ul>`
+    : `<p class="note" style="margin:0 0 10px">No changes. It matches what you have.</p>`;
+  const notes = p.merge_notes.length
+    ? `<ul class="warnings imp-list">${p.merge_notes.map((t) => `<li>${ICON.warn}<span>${esc(t)}</span></li>`).join("")}</ul>` : "";
+  const body = `<p><b>${esc(p.file)}</b> has settings for <b>${esc(p.from || "no name")}</b>: ${plural(p.schools, "school")} and ${plural(p.legs, "mileage leg")}.</p>
+    <div class="imp-head" style="color:var(--ink)">Add schools &amp; mileage <span style="font-weight:400;color:var(--muted)">(for sharing with a coworker)</span></div>
+    <p class="note" style="margin:0 0 6px">Keeps your name, rate, home and every value you already have.</p>
+    ${lines(p.merge)}${notes}
+    <div class="imp-head" style="color:var(--ink);margin-top:14px">Replace all settings <span style="font-weight:400;color:var(--muted)">(for moving to a new PC)</span></div>
+    <p class="note" style="margin:0 0 6px">Your settings become the file's. Your export folder stays the same.</p>
+    ${lines(p.replace)}
+    <p class="note">A backup of your current settings is saved first, and you can undo afterwards.</p>`;
+  const k = await dialog({ title: `Import ${p.file}`, wide: true, body, buttons: [
+    { key: "cancel", label: "Cancel" },
+    { key: "replace", label: "Replace all settings", disabled: !p.replace.length },
+    { key: "merge", label: "Add schools & mileage", kind: "primary", disabled: !p.merge.length },
+  ] });
+  if (k !== "merge" && k !== "replace") return;
+  try {
+    const r = await call("settings_import_commit", p.token, k);
+    S.settings = r.settings; S.locations = r.locations; S.draft = null; S.dirty = false;
+    await loadMonth();
+    if (!S.editingId) newForm();
+    renderSettings();
+    toast(k === "merge" ? "Added the file's schools and mileage." : "Settings replaced with the file's.", { ms: 15000, actions: [{ label: "Undo", fn: async () => {
+      try {
+        const u = await call("settings_import_undo", r.undo);
+        S.settings = u.settings; S.locations = u.locations; S.draft = null;
+        await loadMonth(); if (!S.editingId) newForm(); render();
+        toast("Settings import undone.");
+      } catch (e) { fail(e); }
+    } }] });
+  } catch (e) {
+    await dialog({ title: "Couldn't import settings", body: `<p>${esc(e.message)}</p>` });
+  }
 }
 
 function markDirty() { S.dirty = true; $("#savebar").classList.remove("hidden"); }
@@ -1044,6 +1123,8 @@ function bindSettings() {
   $("#s-browse").onclick = async () => {
     try { const r = await call("choose_folder"); if (r.path) { d.export_dir = r.path; markDirty(); rerenderSettings(); } } catch (e) { fail(e); }
   };
+  $("#s-export").onclick = exportSettingsFlow;
+  $("#s-import").onclick = importSettingsFlow;
   $("#s-discard").onclick = () => { S.dirty = false; S.draft = null; renderSettings(); };
   $("#s-save").onclick = async () => {
     try {

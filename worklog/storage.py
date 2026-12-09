@@ -91,13 +91,14 @@ class Store:
         self.save_entries()
         return entry
 
-    def backup(self, label: str, keep: int = 20) -> Path:
-        """Copy all entries to backups/<label>-<timestamp>.json (newest `keep` kept)."""
+    def backup(self, label: str, data=None, keep: int = 20) -> Path:
+        """Copy `data` (default: all entries) to backups/<label>-<timestamp>.json
+        (newest `keep` kept)."""
         from datetime import datetime
         folder = self.root / "backups"
         folder.mkdir(exist_ok=True)
         path = folder / f"{label}-{datetime.now():%Y%m%d-%H%M%S-%f}.json"
-        path.write_text(json.dumps(self.entries, indent=2), encoding="utf-8")
+        path.write_text(json.dumps(self.entries if data is None else data, indent=2), encoding="utf-8")
         for old in sorted(folder.glob("*.json"), key=lambda q: q.stat().st_mtime)[:-keep]:
             try:
                 old.unlink()

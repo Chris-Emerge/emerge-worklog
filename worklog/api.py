@@ -13,7 +13,7 @@ import traceback
 from datetime import date, datetime
 from pathlib import Path
 
-from . import core, export, importer
+from . import core, export, importer, settings_io
 from .storage import Store
 
 
@@ -44,6 +44,8 @@ class Api:
         self._store = store or Store()
         self._pending_import = None   # parsed file waiting for the user to confirm
         self._undo_import = None      # entries as they were before the last import
+        self._pending_settings = None  # checked settings file waiting to be confirmed
+        self._undo_settings = None     # settings as they were before the last settings import
         self._window = None
 
     def _bind(self, window):
@@ -153,55 +155,82 @@ class Api:
     # ---------------------------------------------------------- settings --
     @_safe
     def save_settings(self, new: dict):
-        s = copy.deepcopy(self._s)
-        rate = float(new.get("rate", s["rate"]))
-        if not (0 < rate < 10):
-            raise ValueError("Mileage rate looks wrong. Enter dollars per mile, e.g. 0.76.")
-        s["rate"] = rate
-        for k in ("company", "home_location", "export_dir"):
-            if k in new:
-                s[k] = str(new[k]).strip()
-        if "schools" in new:
-            schools = [{"name": x["name"].strip(), "location": x["location"].strip()}
-                       for x in new["schools"] if x.get("name", "").strip()]
-            names = [x["name"] for x in schools]
-            if len(set(names)) != len(names):
-                raise ValueError("Two schools have the same name.")
-            if any(not x["location"] for x in schools):
-                raise ValueError("Every school needs a location.")
-            s["schools"] = schools
-        if "extra_locations" in new:
-            s["extra_locations"] = [x.strip() for x in new["extra_locations"] if x.strip()]
-        if "distances" in new:
-            ds = []
-            for d in new["distances"]:
-                if not d.get("a") or not d.get("b"):
-                    continue
-                if d["a"] == d["b"]:
-                    raise ValueError(f"A mileage row goes from {d['a']} to itself.")
-                m = core.round_miles_up(d.get("miles"))
-                if m is None:
-                    raise ValueError(f"Miles missing for {d['a']} to {d['b']}.")
-                if any({x["a"], x["b"]} == {d["a"], d["b"]} for x in ds):
-                    raise ValueError(f"{d['a']} to {d['b']} is listed twice.")
-                ds.append({"a": d["a"], "b": d["b"], "miles": m})
-            s["distances"] = ds
-        if "employees" in new:
-            emps = []
-            for x in new["employees"]:
-                if not x.get("first", "").strip() or not x.get("last", "").strip():
-                    raise ValueError("Each person needs a first and last name.")
-                emps.append({"id": x.get("id") or core.new_id(), "first": x["first"].strip(),
-                             "last": x["last"].strip(),
-                             "short": (x.get("short") or x["first"]).strip()})
-            s["employees"] = emps
-        if new.get("active_employee"):
-            s["active_employee"] = new["active_employee"]
-        if not any(e["id"] == s["active_employee"] for e in s["employees"]):
-            s["active_employee"] = s["employees"][0]["id"]
+        s = settings_io.clean_settings(new, self._s)
         self._store.settings = s
         self._store.save_settings()
         return {"settings": s, "locations": core.all_locations(s)}
+
+    # ---------------------------------------------------- settings files --
+    @_safe
+    def export_settings(self):
+        import webview
+        start = str(Path(self._s.get("export_dir") or Path.home()))
+        res = self._window.create_file_dialog(
+            webview.FileDialog.SAVE, directory=start,
+            save_filename=settings_io.default_filename(self._s), file_types=("Settings file (*.json)",))
+        if not res:
+            return {"cancelled": True}
+        return self.export_settings_to(res[0] if isinstance(res, (list, tuple)) else res)
+
+    @_safe
+    def export_settings_to(self, path: str):
+        return {"path": str(settings_io.write_file(path, self._s))}
+
+    @_safe
+    def settings_import_preview(self):
+        import webview
+        res = self._window.create_file_dialog(
+            webview.FileDialog.OPEN, file_types=("Settings file (*.json)", "All files (*.*)"))
+        if not res:
+            return {"cancelled": True}
+        return self.preview_settings_file(res[0] if isinstance(res, (list, tuple)) else res)
+
+    @_safe
+    def preview_settings_file(self, path: str):
+        """Check a settings file and describe both ways of importing it. Nothing is saved yet."""
+        name = Path(path).name
+        incoming = settings_io.read_file(path)
+        try:
+            replaced, replace_lines = settings_io.plan_replace(self._s, incoming)
+            merged, merge_lines, merge_notes = settings_io.plan_merge(self._s, incoming)
+        except ValueError as ex:
+            raise ValueError(f"\"{name}\" can't be imported: {ex}") from None
+        token = core.new_id()
+        self._pending_settings = {"token": token, "replace": replaced, "merge": merged}
+        e = core.employee(replaced)
+        return {"token": token, "file": name, "from": f"{e['first']} {e['last']}".strip(),
+                "schools": len(replaced["schools"]), "legs": len(replaced["distances"]),
+                "replace": replace_lines, "merge": merge_lines, "merge_notes": merge_notes}
+
+    @_safe
+    def settings_import_commit(self, token: str, mode: str):
+        p = self._pending_settings
+        if not p or p["token"] != token:
+            raise ValueError("This import is no longer ready. Choose the file again.")
+        if mode not in ("replace", "merge"):
+            raise ValueError(f"Unknown import mode '{mode}'.")
+        before = copy.deepcopy(self._s)
+        self._store.backup("settings-before-import", before)
+        self._store.settings = copy.deepcopy(p[mode])
+        try:
+            self._store.save_settings()
+        except OSError as ex:
+            self._store.settings = before
+            raise ValueError(f"Couldn't save the settings ({ex.strerror or ex}). Nothing was changed.") from None
+        self._pending_settings = None
+        self._undo_settings = {"token": core.new_id(), "settings": before}
+        return {"settings": self._s, "locations": core.all_locations(self._s), "undo": self._undo_settings["token"]}
+
+    @_safe
+    def settings_import_undo(self, token: str):
+        u = self._undo_settings
+        if not u or u["token"] != token:
+            raise ValueError("There's nothing to undo. The import was already undone, or the app was restarted. "
+                             "A copy from before the import is in the backups folder.")
+        self._store.settings = u["settings"]
+        self._store.save_settings()
+        self._undo_settings = None
+        return {"settings": self._s, "locations": core.all_locations(self._s)}
 
     # ------------------------------------------------------------ export --
     @_safe
