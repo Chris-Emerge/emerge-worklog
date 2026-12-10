@@ -7,13 +7,13 @@ A Windows desktop app for the monthly payroll worklog. You enter each day by cli
 ## Get the app (no install needed)
 
 1. Go to **[Releases](https://github.com/Chris-Emerge/emerge-worklog/releases/latest)** and download
-   **Emerge-Worklog.exe**. Use that file, not the green "Code" button. "Code" downloads the source.
+   **Emerge-Worklog-Windows.exe**. Use that file, not the green "Code" button. "Code" downloads the source.
 2. Move it somewhere permanent, like `Documents`, and double-click it.
    Tip: right-click it and choose **Send to, Desktop (create shortcut)**.
 3. **First launch** opens **Settings**: enter your name, your schools (exactly as payroll codes them)
    and your mileage, then click **Save settings**.
 
-**Updating:** download the newest `Emerge-Worklog.exe` and replace the old one. Your entries and
+**Updating:** download the newest `Emerge-Worklog-Windows.exe` and replace the old one. Your entries and
 settings are stored in `%APPDATA%\Emerge Worklog`, so they're kept.
 
 **Mac** (2020 or newer): download `Emerge-Worklog-Mac.zip`, unzip it, drag **Emerge Worklog** into

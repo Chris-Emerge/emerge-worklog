@@ -17,14 +17,14 @@ $exe = "release\Emerge Worklog.exe"
 & "$PSScriptRoot\tests\test_download.ps1" -Exe $exe
 if ($LASTEXITCODE -ne 0) { throw "The release build failed its download test. Not releasing." }
 
-$asset = "release\Emerge-Worklog.exe"
+$asset = "release\Emerge-Worklog-Windows.exe"
 Copy-Item $exe $asset -Force
 
 # Notes go through a file: Windows PowerShell mangles quotes in arguments to other programs.
 $notesFile = Join-Path $env:TEMP "emerge-worklog-release-notes.md"
 $notes = @'
 ### Windows
-**Download `Emerge-Worklog.exe` below and double-click it.** Nothing to install or extract.
+**Download `Emerge-Worklog-Windows.exe` below and double-click it.** Nothing to install or extract.
 
 - The first time, Windows may say "Windows protected your PC". Click **More info**, then **Run anyway**.
 - Keep the file somewhere permanent (like Documents) and make a shortcut: right-click it, choose **Send to, Desktop (create shortcut)**.
