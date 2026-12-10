@@ -366,6 +366,16 @@ function renderEntry() {
   }
   if (!S.form) newForm();
   const f = S.form;
+  // If the home location changed in Settings (or a settings import) after this
+  // unsaved form was started, move the form to the new home.
+  if (!S.editingId && S.formHome && S.formHome !== home()) {
+    for (const k of ["dep_from", "arr_where", "ret_from", "ret_where"]) if (f[k] === S.formHome) f[k] = home();
+    recalcMiles();
+  }
+  S.formHome = home();
+  // Never leave the start or next stop empty: default both to home.
+  if (!f.dep_from) f.dep_from = home();
+  if (!f.ret_where && !f.no_travel) { f.ret_where = home(); recalcMiles(); }
   const editing = !!S.editingId;
   const schools = S.settings.schools;
   const nextIsSchool = f.ret_where && f.ret_where !== home() && !f.no_travel;

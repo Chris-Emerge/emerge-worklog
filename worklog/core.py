@@ -294,6 +294,11 @@ def _clean_miles(v, label):
     return round_miles_up(f)
 
 
+PLACE_LABELS = {
+    "dep_from": "Departed From", "arr_where": "Arrived Where",
+    "ret_from": "Departed From (return)", "ret_where": "Arrived Where (return)",
+}
+
 FIELD_LABELS = {
     "dep_time": "Time departed", "arr_time": "Time arrived", "begin": "Began work",
     "end": "Ended work", "ret_dep": "Departed (return)", "ret_arr": "Arrived (return)",
@@ -398,6 +403,8 @@ def entry_warnings(e: dict, settings: dict, month: str, siblings: list[dict] | N
     travel = e.get("miles_ret") != NA
     need = ("dep_time", "arr_time", "begin", "end", "ret_dep", "ret_arr") if travel else ("begin", "end")
     missing = [FIELD_LABELS[f] for f in need if e.get(f) is None]
+    if travel:
+        missing += [label for f, label in PLACE_LABELS.items() if not (e.get(f) or "").strip()]
     if missing:
         w.append("Missing: " + ", ".join(missing) + ".")
 
