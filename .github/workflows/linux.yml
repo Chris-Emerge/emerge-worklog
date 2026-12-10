@@ -1,6 +1,7 @@
-# Builds the Ubuntu version on GitHub's Ubuntu machines and attaches it to the release.
+# Builds the Ubuntu version, tests it the way a user gets it on Ubuntu 22.04
+# and 24.04, and attaches it to the release only if every test passes.
 # Runs by itself when a release is published. To rebuild an existing release:
-# Actions tab > "Linux build" > Run workflow, and enter the tag exactly (e.g. v1.5.0).
+# Actions tab > "Linux build" > Run workflow, and enter the tag exactly (e.g. v1.5.1).
 name: Linux build
 
 on:
@@ -9,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build, e.g. v1.5.0 (or main for a trial run)"
+        description: "Release tag to build, e.g. v1.5.1 (or main for a trial run)"
         required: true
       upload:
         description: "Attach the file to that release"
@@ -19,23 +20,28 @@ on:
 permissions:
   contents: write
 
+env:
+  # Same settings a user has: no test-only browser flags.
+  RAW_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
 jobs:
-  linux:
+  build:
     # Built on the oldest supported Ubuntu so it also runs on newer ones.
     runs-on: ubuntu-22.04
     timeout-minutes: 30
-    env:
-      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - name: Check the tag
+        id: tag
         run: |
-          TAG="$(echo "$TAG" | xargs)"
-          case "$TAG" in *[!A-Za-z0-9._/-]*|*.|"") echo "::error::'$TAG' isn't a valid tag. Type it exactly, e.g. v1.5.0 or main."; exit 1;; esac
-          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          TAG="$(echo "$RAW_TAG" | xargs)"
+          case "$TAG" in *[!A-Za-z0-9._/-]*|*.|"") echo "::error::'$TAG' isn't a valid tag. Type it exactly, e.g. v1.5.1 or main."; exit 1;; esac
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ steps.tag.outputs.tag }}
 
       - uses: actions/setup-python@v5
         with:
@@ -54,20 +60,66 @@ jobs:
       - name: Tests
         run: python -m unittest discover -s tests -t . -v
 
-      - name: Build and self-test the app
-        env:
-          QTWEBENGINE_CHROMIUM_FLAGS: "--no-sandbox --disable-gpu"
+      - name: Build and self-test the app (Ubuntu 22.04)
         run: PYTHON=python bash build_linux.sh
 
-      - name: Keep the build (trial runs)
-        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.upload }}
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: Emerge-Worklog-Linux
           path: release-linux/Emerge-Worklog-Linux.tar.gz
+
+  test-24-04:
+    # Ubuntu 24.04 blocks the browser engine's sandbox for apps without their
+    # own security profile. Turn that block on (as on a normal desktop), install
+    # the download with install.sh, and run the installed app.
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.tag }}
+          sparse-checkout: linux
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Emerge-Worklog-Linux
+
+      - name: System libraries and a desktop-like security setting
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xauth libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 \
+            libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 \
+            libxcb-xinerama0 libxcb-xkb1 libnss3 libegl1 libgl1 libasound2t64 libxcomposite1 libxdamage1 libxrandr2 libxtst6
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1 || true
+          echo "userns restriction: $(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo n/a)"
+
+      - name: Install it like a user
+        run: |
+          tar -xzf Emerge-Worklog-Linux.tar.gz
+          bash Emerge-Worklog/install.sh
+          test -x "$HOME/.local/share/emerge-worklog/Emerge Worklog"
+          test -f "$HOME/.local/share/applications/emerge-worklog.desktop"
+          grep -q '^Exec=' "$HOME/.local/share/applications/emerge-worklog.desktop"
+
+      - name: Check whether the sandbox problem is real (information only)
+        continue-on-error: true
+        run: WORKLOG_KEEP_SANDBOX=1 bash linux/selftest.sh "$HOME/.local/share/emerge-worklog/Emerge Worklog"
+
+      - name: Self-test the installed app (Ubuntu 24.04)
+        run: bash linux/selftest.sh "$HOME/.local/share/emerge-worklog/Emerge Worklog"
+
+  publish:
+    needs: [build, test-24-04]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Emerge-Worklog-Linux
 
       - name: Attach to the release
         if: ${{ github.event_name == 'release' || inputs.upload }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$TAG" "release-linux/Emerge-Worklog-Linux.tar.gz" --clobber
+          TAG: ${{ needs.build.outputs.tag }}
+        run: gh release upload "$TAG" Emerge-Worklog-Linux.tar.gz --clobber --repo "$GITHUB_REPOSITORY"

@@ -35,6 +35,7 @@ $notes = @'
 1. Double-click the ZIP to unzip it, then drag **Emerge Worklog** into your **Applications** folder.
 2. Open it. The first time, macOS says it can't check the app. Click **Done** (or **OK**), open **System Settings > Privacy & Security**, scroll down and click **Open Anyway** next to Emerge Worklog, then confirm.
 3. After that it opens normally.
+4. The first time you export, macOS asks to let Emerge Worklog access your **Documents** folder (where worklogs are saved). Click **Allow**.
 
 ### Ubuntu Linux (22.04 or newer)
 **Download `Emerge-Worklog-Linux.tar.gz` below.** It appears here a few minutes after the release is published.

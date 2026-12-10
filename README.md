@@ -18,6 +18,7 @@ settings are stored in `%APPDATA%\Emerge Worklog`, so they're kept.
 
 **Mac** (2020 or newer): download `Emerge-Worklog-Mac.zip`, unzip it, drag **Emerge Worklog** into
 Applications. The first time, open **System Settings > Privacy & Security** and click **Open Anyway**.
+The first export asks to access your **Documents** folder; click **Allow**.
 
 **Ubuntu Linux** (22.04 or newer): download `Emerge-Worklog-Linux.tar.gz`, extract it, open a terminal
 in the extracted folder and run `bash install.sh`. It adds **Emerge Worklog** to your app menu. Run it

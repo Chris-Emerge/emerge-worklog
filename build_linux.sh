@@ -22,28 +22,7 @@ if find "$APP" -name "defaults.local.json" | grep -q .; then
 fi
 
 # Self-test: blank data, save an entry, export a worklog, load the screens.
-# xvfb-run gives it a screen when there isn't one (GitHub's machines).
-TMP="$(mktemp -d)"
-RESULT="$TMP/result.json"
-RUN=()
-if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xvfb-run >/dev/null; then
-    RUN=(xvfb-run -a -s "-screen 0 1600x1000x24")
-fi
-EMERGE_WORKLOG_DATA="$TMP/data" WORKLOG_SELFTEST="$RESULT" timeout 150 "${RUN[@]}" "$APP/Emerge Worklog" || true
-if [ ! -f "$RESULT" ]; then
-    echo "self-test: no result" >&2
-    [ -f "$TMP/data/error.log" ] && tail -n 30 "$TMP/data/error.log" >&2
-    exit 1
-fi
-cat "$RESULT"
-"$PY" - "$RESULT" <<'EOF'
-import json, sys
-r = json.load(open(sys.argv[1]))
-ok = r.get("saved") and r.get("export_ok") and r.get("ui_loaded") and not r.get("error")
-print("self-test:", "PASS" if ok else "FAIL")
-sys.exit(0 if ok else 1)
-EOF
-rm -rf "$TMP"
+bash linux/selftest.sh "$APP/Emerge Worklog"
 
 # Package: app + installer + icon, in one folder.
 PKG="release-linux/Emerge-Worklog"

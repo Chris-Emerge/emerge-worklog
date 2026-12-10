@@ -122,9 +122,24 @@ def self_test(api, window, out: Path) -> None:
 UNBLOCKED = 0
 
 
+def linux_web_view_setup() -> None:
+    """Ubuntu 24.04+ blocks the sandbox that Qt's built-in browser engine
+    (Chromium) uses, so apps that bundle it can fail to open. The app only ever
+    shows its own built-in screens, never websites, so turning that sandbox
+    off costs nothing. Must run before Qt loads. WORKLOG_KEEP_SANDBOX=1 skips
+    this (used by the build to check whether the problem is real)."""
+    if not sys.platform.startswith("linux") or os.environ.get("WORKLOG_KEEP_SANDBOX"):
+        return
+    os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
+    flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
+    if "--no-sandbox" not in flags.split():
+        os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (flags + " --no-sandbox").strip()
+
+
 def main():
     global UNBLOCKED
     UNBLOCKED = unblock_own_files()
+    linux_web_view_setup()
     import webview
     from worklog.api import Api
 
