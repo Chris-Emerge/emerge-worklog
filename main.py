@@ -184,8 +184,18 @@ def main():
     # Linux: use the Qt web view bundled with the app, so it doesn't depend on
     # which GTK/WebKit packages the PC happens to have.
     gui = "qt" if sys.platform.startswith("linux") else None
-    webview.start(func, gui=gui, debug=bool(os.environ.get("WORKLOG_DEBUG")), private_mode=False,
-                  storage_path=str(DATA_DIR / "webview"))
+    # No browser cache between runs: a kept cache made updated versions show the
+    # previous version's screens. All data is saved by the app, not the browser.
+    remove_old_browser_cache()
+    webview.start(func, gui=gui, debug=bool(os.environ.get("WORKLOG_DEBUG")), private_mode=True)
+
+
+def remove_old_browser_cache() -> None:
+    """Delete the browser cache folder older versions kept (data/webview)."""
+    import shutil
+    old = DATA_DIR / "webview"
+    if old.is_dir():
+        shutil.rmtree(old, ignore_errors=True)
 
 
 if __name__ == "__main__":
