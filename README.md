@@ -16,6 +16,17 @@ A Windows desktop app for the monthly payroll worklog. You enter each day by cli
 **Updating:** download the newest `Emerge-Worklog.exe` and replace the old one. Your entries and
 settings are stored in `%APPDATA%\Emerge Worklog`, so they're kept.
 
+**Mac** (2020 or newer): download `Emerge-Worklog-Mac.zip`, unzip it, drag **Emerge Worklog** into
+Applications. The first time, open **System Settings > Privacy & Security** and click **Open Anyway**.
+
+**Ubuntu Linux** (22.04 or newer): download `Emerge-Worklog-Linux.tar.gz`, extract it, open a terminal
+in the extracted folder and run `bash install.sh`. It adds **Emerge Worklog** to your app menu. Run it
+again from a newer download to update. Data is kept in `~/.local/share/Emerge Worklog`.
+
+Mac and Linux downloads are built on GitHub by `.github/workflows/mac.yml` and `linux.yml` when a
+release is published. To rebuild one: Actions > the workflow > Run workflow, and type the tag exactly
+(e.g. `v1.5.0`).
+
 If Windows shows "Windows protected your PC", click **More info** and then **Run anyway**. The app isn't
 code-signed, so Windows shows this the first time.
 

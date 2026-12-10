@@ -36,6 +36,13 @@ $notes = @'
 2. Open it. The first time, macOS says it can't check the app. Click **Done** (or **OK**), open **System Settings > Privacy & Security**, scroll down and click **Open Anyway** next to Emerge Worklog, then confirm.
 3. After that it opens normally.
 
+### Ubuntu Linux (22.04 or newer)
+**Download `Emerge-Worklog-Linux.tar.gz` below.** It appears here a few minutes after the release is published.
+
+1. Right-click the file and choose **Extract Here**.
+2. Open the extracted **Emerge-Worklog** folder, right-click an empty spot, choose **Open in Terminal**, then type `bash install.sh` and press Enter.
+3. Open **Emerge Worklog** from your app menu (press the Super key and type Emerge). If the installer says to run a `sudo apt install` line, do that first.
+
 ### Everyone
 - First launch opens **Settings**. Import a past worklog to fill in your name, schools and mileage, or enter them, then **Save settings**.
 - Updating: download the new file and replace the old one. Your entries and settings are kept.
