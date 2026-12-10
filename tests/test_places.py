@@ -32,6 +32,11 @@ class Places(unittest.TestCase):
     def test_blank_start_is_flagged(self):
         self.assertIn("Missing: Departed From.", warnings(dep_from=""))
 
+    def test_stale_home_name_is_flagged(self):
+        # A row saved with the old default home ("Home") after the home was renamed.
+        w = warnings(dep_from="Home", ret_where="Home")
+        self.assertTrue(any('"Home" isn\'t one of your locations' in x for x in w), w)
+
     def test_no_travel_rows_need_no_places(self):
         w = warnings(no_travel=True, dep_from="", ret_where="", dep_time=None, arr_time=None,
                      ret_dep=None, ret_arr=None)

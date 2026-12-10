@@ -336,6 +336,8 @@ def read_workbook(path, settings: dict, fallback_month: str | None = None) -> di
 
     suggestions = suggest_settings(entries, settings, _text(ws["A2"].value))
     new_home = (suggestions.get("home") or {}).get("to")
+    offered_places = ({s["location"] for s in suggestions["schools"]} | set(suggestions["places"])
+                      | ({new_home} if new_home else set()))
 
     # ---- row-level checks the month log would show anyway
     for e in entries:
@@ -345,6 +347,10 @@ def read_workbook(path, settings: dict, fallback_month: str | None = None) -> di
             if new_home and w.startswith(f"Next stop is {new_home} but"):
                 add("warn", f"Row {e['_row']}: {w}", e["_row"], home=new_home)  # fixed by the home suggestion
                 continue
+            if w.endswith("isn't one of your locations (Settings). Check the place columns on this row.") \
+                    and w.split('"')[1] in offered_places:
+                continue   # the import offers to add this place
+
             if w.startswith("Missing: "):
                 left = [x for x in w[len("Missing: "):].rstrip(".").split(", ") if x not in e["_unreadable"]]
                 if not left:

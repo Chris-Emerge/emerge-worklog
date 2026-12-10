@@ -405,6 +405,10 @@ def entry_warnings(e: dict, settings: dict, month: str, siblings: list[dict] | N
     missing = [FIELD_LABELS[f] for f in need if e.get(f) is None]
     if travel:
         missing += [label for f, label in PLACE_LABELS.items() if not (e.get(f) or "").strip()]
+        known = set(all_locations(settings))
+        odd = sorted({e[f] for f in PLACE_LABELS if (e.get(f) or "").strip() and e[f] not in known})
+        for place in odd:
+            w.append(f"\"{place}\" isn't one of your locations (Settings). Check the place columns on this row.")
     if missing:
         w.append("Missing: " + ", ".join(missing) + ".")
 

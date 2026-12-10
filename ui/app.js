@@ -172,6 +172,7 @@ function samePlace(a, b) { return !!a && a === b; }
 function newForm(dateIso) {
   badTimes.clear();
   S.form = blankForm(dateIso);
+  S.formHome = home();   // the home this form was filled in with (see renderEntry)
   S.editingId = null; S.touched = {}; S.overridden = { out: false, ret: false };
   S.chained = false; S.remember = { out: false, ret: false }; S.preview = null;
 }
@@ -179,6 +180,7 @@ function newForm(dateIso) {
 function loadDraft(d) {
   badTimes.clear();
   S.form = Object.assign(blankForm(d.date), d);
+  S.formHome = home();
   S.editingId = null;
   S.touched = { dep_time: true, arr_time: true, begin: true };
   S.overridden = { out: false, ret: false };
