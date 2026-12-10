@@ -26,6 +26,12 @@ jobs:
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
+      - name: Check the tag
+        run: |
+          TAG="$(echo "$TAG" | xargs)"
+          case "$TAG" in *[!A-Za-z0-9._/-]*|*.|"") echo "::error::'$TAG' isn't a valid tag. Type it exactly, e.g. v1.5.0 or main."; exit 1;; esac
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.TAG }}

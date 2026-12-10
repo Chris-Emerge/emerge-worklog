@@ -1,0 +1,73 @@
+# Builds the Ubuntu version on GitHub's Ubuntu machines and attaches it to the release.
+# Runs by itself when a release is published. To rebuild an existing release:
+# Actions tab > "Linux build" > Run workflow, and enter the tag exactly (e.g. v1.5.0).
+name: Linux build
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build, e.g. v1.5.0 (or main for a trial run)"
+        required: true
+      upload:
+        description: "Attach the file to that release"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    # Built on the oldest supported Ubuntu so it also runs on newer ones.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - name: Check the tag
+        run: |
+          TAG="$(echo "$TAG" | xargs)"
+          case "$TAG" in *[!A-Za-z0-9._/-]*|*.|"") echo "::error::'$TAG' isn't a valid tag. Type it exactly, e.g. v1.5.0 or main."; exit 1;; esac
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: System libraries for Qt and the virtual screen
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xauth libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 \
+            libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 \
+            libxcb-xinerama0 libxcb-xkb1 libnss3 libegl1 libgl1 libasound2 libxcomposite1 libxdamage1 libxrandr2 libxtst6
+
+      - name: Install
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+
+      - name: Tests
+        run: python -m unittest discover -s tests -t . -v
+
+      - name: Build and self-test the app
+        env:
+          QTWEBENGINE_CHROMIUM_FLAGS: "--no-sandbox --disable-gpu"
+        run: PYTHON=python bash build_linux.sh
+
+      - name: Keep the build (trial runs)
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.upload }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Emerge-Worklog-Linux
+          path: release-linux/Emerge-Worklog-Linux.tar.gz
+
+      - name: Attach to the release
+        if: ${{ github.event_name == 'release' || inputs.upload }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$TAG" "release-linux/Emerge-Worklog-Linux.tar.gz" --clobber

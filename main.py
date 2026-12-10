@@ -58,6 +58,10 @@ def show_startup_error(exc: BaseException) -> None:
     elif sys.platform == "darwin":
         steps = ("Try downloading the newest Mac version from the Releases page. If it keeps happening, "
                  "send this message to whoever supports the app.")
+    elif sys.platform.startswith("linux"):
+        steps = ("A system library may be missing. Open a terminal and run:\n"
+                 "sudo apt install libxcb-cursor0 libnss3 libxkbcommon-x11-0\n"
+                 "then open the app again. If it keeps happening, send this message to whoever supports the app.")
     else:
         steps = ("If this keeps happening, install the Microsoft Edge WebView2 Runtime "
                  "(search for \"WebView2 Runtime\" on microsoft.com), then try again.")
@@ -73,7 +77,14 @@ def show_startup_error(exc: BaseException) -> None:
             subprocess.run(["osascript", "-e", f'display alert "{APP_NAME}" message "{quoted}" as critical'],
                            timeout=600)
         else:
-            raise OSError("no dialog")
+            import shutil
+            import subprocess
+            if shutil.which("zenity"):
+                subprocess.run(["zenity", "--error", "--title", APP_NAME, "--no-markup", "--text", message], timeout=600)
+            elif shutil.which("kdialog"):
+                subprocess.run(["kdialog", "--title", APP_NAME, "--error", message], timeout=600)
+            else:
+                raise OSError("no dialog")
     except Exception:
         print(message, file=sys.stderr)
 
@@ -127,7 +138,10 @@ def main():
     test_out = os.environ.get("WORKLOG_SELFTEST")
     func = (lambda: threading.Thread(target=self_test, args=(api, window, Path(test_out)), daemon=True).start()) \
         if test_out else None
-    webview.start(func, debug=bool(os.environ.get("WORKLOG_DEBUG")), private_mode=False,
+    # Linux: use the Qt web view bundled with the app, so it doesn't depend on
+    # which GTK/WebKit packages the PC happens to have.
+    gui = "qt" if sys.platform.startswith("linux") else None
+    webview.start(func, gui=gui, debug=bool(os.environ.get("WORKLOG_DEBUG")), private_mode=False,
                   storage_path=str(DATA_DIR / "webview"))
 
 

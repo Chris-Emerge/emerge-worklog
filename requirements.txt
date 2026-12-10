@@ -2,3 +2,7 @@ pywebview>=6.0
 openpyxl>=3.1
 pyinstaller>=6.0
 pillow>=10.0
+# Linux shows the app through Qt (bundled into the build).
+qtpy>=2.4; sys_platform == "linux"
+PyQt6>=6.6; sys_platform == "linux"
+PyQt6-WebEngine>=6.6; sys_platform == "linux"
