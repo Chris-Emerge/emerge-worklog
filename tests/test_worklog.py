@@ -201,7 +201,7 @@ class Acceptance(unittest.TestCase):
         self.assertEqual(g["A2"].value, "employee_first employee_last December 2026 Worklog")
         self.assertEqual(g["O1"].value, datetime(2026, 12, 1))
         self.assertEqual(g["O2"].value, datetime(2026, 12, 31))
-        self.assertEqual(g["O3"].value, 7)
+        self.assertEqual(g["O3"].value, 6)            # 7 rows, but Dec 2 is one day
         self.assertEqual(g["F32"].value, "=SUM(H7:H31)+SUM(P7:P31)")
         self.assertEqual(g["F33"].value, "=ROUND(F32*0.76,2)")
 
@@ -261,10 +261,18 @@ class Acceptance(unittest.TestCase):
         for col, d in r.column_dimensions.items():
             self.assertEqual(g.column_dimensions[col].width, d.width, col)
 
+    def test_work_days_count_dates_not_rows(self):
+        rows = self.view["rows"]
+        self.assertEqual(len(rows), 7)
+        self.assertEqual(len({r["entry"]["date"] for r in rows}), 6)
+        self.assertEqual(self.view["totals"]["days"], 6)
+        self.assertEqual(self.view["preview"][2][14], "6")       # O3 in the preview
+        self.assertEqual(self.view["layout"]["last_data"], 31)   # sheet size still follows rows
+
     def test_app_totals(self):
         t_ = self.view["totals"]
         self.assertEqual((t_["miles"], t_["dollars"], t_["travel"], t_["work"], t_["grand"], t_["days"], t_["avg"]),
-                         (762, 579.12, "19:30", "43:00", "62:30", 7, "8:55"))
+                         (762, 579.12, "19:30", "43:00", "62:30", 6, "10:25"))
 
     @unittest.skipUnless(sys.platform == "win32", "needs Excel")
     def test_excel_recalculates_same_totals(self):
@@ -272,7 +280,7 @@ class Acceptance(unittest.TestCase):
                                     "Q7", "R7", "Q8", "Q9", "R9", "Q20"])
         if not got:
             self.skipTest("Excel automation unavailable")
-        self.assertEqual(got, ["7", "762", "$ 579.12", "19:30", "43:00", "62:30", "8:55",
+        self.assertEqual(got, ["6", "762", "$ 579.12", "19:30", "43:00", "62:30", "10:25",
                                "5:45", "7:15", "1:15", "1:15", "3:15", "0:00"])
 
 
@@ -307,7 +315,7 @@ class LongMonth(unittest.TestCase):
 
     def test_totals_block_moved_with_formulas(self):
         g = self.got
-        self.assertEqual(g["O3"].value, 30)
+        self.assertEqual(g["O3"].value, 28)           # 30 rows on 28 dates
         self.assertEqual(g["E37"].value, "Miles:")
         self.assertEqual(g["F37"].value, "=SUM(H7:H36)+SUM(P7:P36)")
         self.assertEqual(g["P37"].value, "TOTALS:")
@@ -339,7 +347,7 @@ class LongMonth(unittest.TestCase):
             self.skipTest("Excel automation unavailable")
         t_ = self.view["totals"]
         self.assertEqual(t_["miles"], 360)            # 30 rows x 12 miles, none dropped
-        self.assertEqual(got, ["30", "360", f"$ {t_['dollars']:,.2f}", t_["travel"], t_["work"], t_["grand"], t_["avg"]])
+        self.assertEqual(got, ["28", "360", f"$ {t_['dollars']:,.2f}", t_["travel"], t_["work"], t_["grand"], t_["avg"]])
 
 
 @unittest.skipUnless(REFERENCE and REFERENCE.exists(), "CEO-approved workbook not available on this machine")

@@ -58,7 +58,7 @@ def build_workbook(entries: list[dict], settings: dict, month: str, emp_id: str 
     ws = wb.active
     ref_styles = [copy.copy(ws.cell(STYLE_ROW, c)._style) for c in range(1, 19)]
 
-    lay = core.layout(calc["days"])
+    lay = core.layout(calc["row_count"])
     if lay["extra"]:
         _make_room(ws, lay, ref_styles)
 

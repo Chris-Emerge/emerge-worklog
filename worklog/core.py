@@ -373,12 +373,13 @@ def compute_month(entries: list[dict], settings: dict, month: str) -> dict:
     travel = sum(_num(r["travel"]) for r in out_rows)
     work = sum(_num(r["work"]) for r in out_rows)
     grand = travel + work
-    days = len(out_rows)
+    # Total Work Days counts dates, not rows: a two-school day is one work day.
+    days = len({r["entry"].get("date") for r in out_rows if r["entry"].get("date")})
     avg = grand / days if days else None
     start, end = month_bounds(month)
     return {
         "rows": out_rows, "miles": miles, "rate": rate, "dollars": money(miles * rate),
-        "travel": travel, "work": work, "grand": grand, "days": days, "avg": avg,
+        "travel": travel, "work": work, "grand": grand, "days": days, "row_count": len(out_rows), "avg": avg,
         "start": start.isoformat(), "end": end.isoformat(),
     }
 

@@ -91,7 +91,7 @@ class Api:
             "sheet_warnings": sheet_warn,
             "warning_count": sum(len(r["warnings"]) for r in rows) + len(sheet_warn),
             "preview": self._preview(entries, month, calc),
-            "layout": core.layout(calc["days"]),
+            "layout": core.layout(calc["row_count"]),
             "filename": core.export_filename(self._s, month),
             "export_dir": self._s["export_dir"],
         }
@@ -386,7 +386,7 @@ class Api:
     def _preview(self, entries, month, calc):
         """Cell-by-cell display of the exported sheet (rows 1-36, A-R)."""
         emp = core.employee(self._s)
-        lay = core.layout(calc["days"])
+        lay = core.layout(calc["row_count"])
         grid = [["" for _ in range(18)] for _ in range(lay["avg"])]
 
         def put(ref, val):
