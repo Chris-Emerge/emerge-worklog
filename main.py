@@ -49,33 +49,24 @@ def log_error(text: str):
         return None
 
 
-# Ubuntu package for each system library Qt may need (kept in step with linux/install.sh).
-LINUX_PACKAGES = {
-    "libwayland-server.so.0": "libwayland-server0", "libwayland-client.so.0": "libwayland-client0",
-    "libwayland-cursor.so.0": "libwayland-cursor0", "libwayland-egl.so.1": "libwayland-egl1",
-    "libgbm.so.1": "libgbm1", "libEGL.so.1": "libegl1", "libGL.so.1": "libgl1", "libOpenGL.so.0": "libopengl0",
-    "libxcb-cursor.so.0": "libxcb-cursor0", "libxkbcommon.so.0": "libxkbcommon0",
-    "libxkbcommon-x11.so.0": "libxkbcommon-x11-0", "libnss3.so": "libnss3", "libnspr4.so": "libnspr4",
-    "libasound.so.2": "libasound2", "libXcomposite.so.1": "libxcomposite1", "libXdamage.so.1": "libxdamage1",
-    "libXrandr.so.2": "libxrandr2", "libXtst.so.6": "libxtst6", "libxshmfence.so.1": "libxshmfence1",
-    "libdrm.so.2": "libdrm2", "libfontconfig.so.1": "libfontconfig1", "libdbus-1.so.3": "libdbus-1-3",
-    "libxcb-icccm.so.4": "libxcb-icccm4", "libxcb-image.so.0": "libxcb-image0",
-    "libxcb-keysyms.so.1": "libxcb-keysyms1", "libxcb-randr.so.0": "libxcb-randr0",
-    "libxcb-render-util.so.0": "libxcb-render-util0", "libxcb-shape.so.0": "libxcb-shape0",
-    "libxcb-xinerama.so.0": "libxcb-xinerama0", "libxcb-xkb.so.1": "libxcb-xkb1",
-}
-
-
 def linux_package(lib: str) -> str:
-    pkg = LINUX_PACKAGES.get(lib, lib.split(".so")[0])
-    if pkg == "libasound2":   # renamed in Ubuntu 24.04
-        try:
-            import re
-            m = re.search(r'VERSION_ID="(\d+)', open("/etc/os-release").read())
-            if m and int(m.group(1)) >= 24:
-                return "libasound2t64"
-        except OSError:
-            pass
+    """Ubuntu's package for a library (same rule as linux/install.sh):
+    libfoo.so.2 -> libfoo2, libfoo-1.so.3 -> libfoo-1-3, lowercase. Checks
+    Ubuntu's package list, which also catches 24.04's "t64" renames."""
+    import re
+    import shutil
+    import subprocess
+    name, _, rest = lib.partition(".so")
+    ver = rest.lstrip(".").split(".")[0]
+    pkg = name if not ver else (f"{name}-{ver}" if re.search(r"\d$", name) else f"{name}{ver}")
+    pkg = pkg.lower()
+    if shutil.which("apt-cache"):
+        for cand in (pkg, pkg + "t64"):
+            try:
+                if subprocess.run(["apt-cache", "show", cand], capture_output=True, timeout=20).returncode == 0:
+                    return cand
+            except (OSError, subprocess.SubprocessError):
+                break
     return pkg
 
 

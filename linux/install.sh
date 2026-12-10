@@ -33,40 +33,28 @@ chmod +x "$MENU/emerge-worklog.desktop"
 command -v update-desktop-database >/dev/null && update-desktop-database "$MENU" >/dev/null 2>&1 || true
 
 # Find system libraries the app's Qt files need but this PC doesn't have.
+# Ubuntu names library packages after the library: libfoo.so.2 -> libfoo2,
+# libfoo-1.so.3 -> libfoo-1-3, always lowercase. Ubuntu 24.04 added "t64" to
+# some names, so each guess is checked against Ubuntu's package list.
 package_for() {
-    case "$1" in
-        libwayland-server.so.0) echo libwayland-server0 ;;
-        libwayland-client.so.0) echo libwayland-client0 ;;
-        libwayland-cursor.so.0) echo libwayland-cursor0 ;;
-        libwayland-egl.so.1) echo libwayland-egl1 ;;
-        libgbm.so.1) echo libgbm1 ;;
-        libEGL.so.1) echo libegl1 ;;
-        libGL.so.1) echo libgl1 ;;
-        libOpenGL.so.0) echo libopengl0 ;;
-        libxcb-cursor.so.0) echo libxcb-cursor0 ;;
-        libxkbcommon.so.0) echo libxkbcommon0 ;;
-        libxkbcommon-x11.so.0) echo libxkbcommon-x11-0 ;;
-        libnss3.so) echo libnss3 ;;
-        libnspr4.so) echo libnspr4 ;;
-        libasound.so.2) if grep -qE 'VERSION_ID="(2[4-9])' /etc/os-release 2>/dev/null; then echo libasound2t64; else echo libasound2; fi ;;
-        libXcomposite.so.1) echo libxcomposite1 ;;
-        libXdamage.so.1) echo libxdamage1 ;;
-        libXrandr.so.2) echo libxrandr2 ;;
-        libXtst.so.6) echo libxtst6 ;;
-        libxshmfence.so.1) echo libxshmfence1 ;;
-        libdrm.so.2) echo libdrm2 ;;
-        libfontconfig.so.1) echo libfontconfig1 ;;
-        libdbus-1.so.3) echo libdbus-1-3 ;;
-        libxcb-icccm.so.4) echo libxcb-icccm4 ;;
-        libxcb-image.so.0) echo libxcb-image0 ;;
-        libxcb-keysyms.so.1) echo libxcb-keysyms1 ;;
-        libxcb-randr.so.0) echo libxcb-randr0 ;;
-        libxcb-render-util.so.0) echo libxcb-render-util0 ;;
-        libxcb-shape.so.0) echo libxcb-shape0 ;;
-        libxcb-xinerama.so.0) echo libxcb-xinerama0 ;;
-        libxcb-xkb.so.1) echo libxcb-xkb1 ;;
-        *) echo "${1%%.so*}" ;;
-    esac
+    local lib="$1" name ver pkg
+    name="${lib%%.so*}"
+    ver="${lib#*.so}"; ver="${ver#.}"; ver="${ver%%.*}"
+    if [ -z "$ver" ]; then pkg="$name"
+    elif [[ "$name" =~ [0-9]$ ]]; then pkg="$name-$ver"
+    else pkg="$name$ver"; fi
+    pkg="$(echo "$pkg" | tr '[:upper:]' '[:lower:]')"
+    if command -v apt-cache >/dev/null; then
+        if apt-cache show "$pkg" >/dev/null 2>&1; then :
+        elif apt-cache show "${pkg}t64" >/dev/null 2>&1; then pkg="${pkg}t64"
+        else
+            # Fall back to asking which package provides the file.
+            local hit
+            hit="$(apt-file search -l "/$lib" 2>/dev/null | head -n 1 || true)"
+            [ -n "$hit" ] && pkg="$hit"
+        fi
+    fi
+    echo "$pkg"
 }
 QTLIB="$DEST/_internal/PyQt6/Qt6"
 missing_libs="$(
