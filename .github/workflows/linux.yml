@@ -85,22 +85,26 @@ jobs:
         with:
           name: Emerge-Worklog-Linux
 
-      - name: System libraries and a desktop-like security setting
+      - name: Virtual screen and a desktop-like security setting
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb xauth libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 \
-            libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 \
-            libxcb-xinerama0 libxcb-xkb1 libnss3 libegl1 libgl1 libasound2t64 libxcomposite1 libxdamage1 libxrandr2 libxtst6
+          sudo apt-get install -y -qq xvfb xauth
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1 || true
           echo "userns restriction: $(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo n/a)"
 
-      - name: Install it like a user
+      - name: Install it like a user, and follow the installer's advice
         run: |
           tar -xzf Emerge-Worklog-Linux.tar.gz
-          bash Emerge-Worklog/install.sh
+          bash Emerge-Worklog/install.sh | tee install-output.txt
           test -x "$HOME/.local/share/emerge-worklog/Emerge Worklog"
           test -f "$HOME/.local/share/applications/emerge-worklog.desktop"
           grep -q '^Exec=' "$HOME/.local/share/applications/emerge-worklog.desktop"
+          # Do exactly what the installer told the user to do, if anything.
+          CMD="$(grep -E '^\s+sudo apt install ' install-output.txt | sed 's/^ *//' || true)"
+          if [ -n "$CMD" ]; then echo "Installer said: $CMD"; eval "$CMD -y -qq"; fi
+          # Running it again should report nothing missing.
+          bash Emerge-Worklog/install.sh | tee install-output-2.txt
+          if grep -q 'sudo apt install' install-output-2.txt; then echo "::error::Still missing libraries after following the installer's advice."; exit 1; fi
 
       - name: Check whether the sandbox problem is real (information only)
         continue-on-error: true
