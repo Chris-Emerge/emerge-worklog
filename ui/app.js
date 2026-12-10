@@ -400,7 +400,7 @@ function renderEntry() {
         <div class="step-dot">1</div>
         <div>
           <div class="step-title">Start <span class="hint">Where you left from</span>
-            <label class="check right"><input type="checkbox" id="f-no_travel" ${f.no_travel ? "checked" : ""}> No travel (N/A)</label></div>
+            ${f.no_travel ? `<label class="check right" title="This row came in with N/A travel. Untick to add travel."><input type="checkbox" id="f-no_travel" checked> No travel (N/A)</label>` : ""}</div>
           <div class="grid g4">
             <div class="field"><label for="f-date">Date</label><input type="date" class="input" id="f-date" value="${esc(f.date)}">
               <div class="help ${inMonth(f.date, S.month) ? "" : "warn"}" id="h-date">${inMonth(f.date, S.month) ? "" : "Outside " + esc(monthTitle(S.month))}</div></div>
@@ -528,7 +528,8 @@ function bindEntry() {
   });
   const ch = $("#f-chained");
   if (ch) ch.addEventListener("change", (ev) => { S.chained = ev.target.checked; S.overridden.out = false; recalcMiles(); renderEntryKeepScroll(); });
-  $("#f-no_travel").addEventListener("change", (ev) => {
+  const nt = $("#f-no_travel");
+  if (nt) nt.addEventListener("change", (ev) => {
     f.no_travel = ev.target.checked;
     if (f.no_travel) { f.wfh = false; f.next_wfh = false; }
     if (!f.no_travel && f.miles_ret === "N/A") f.miles_ret = null;

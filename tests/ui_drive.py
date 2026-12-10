@@ -64,6 +64,7 @@ def drive(w):
             time.sleep(0.25)
         time.sleep(1)
         shot("1_blank")
+        check("no N/A button on a new entry", js("!document.getElementById('f-no_travel')"), True)
 
         js("document.getElementById('f-date').value = '2026-12-10'; document.getElementById('f-date').dispatchEvent(new Event('change'))")
         click('[data-school="school3"]')
@@ -142,6 +143,10 @@ def drive(w):
         js("loadMonth().then(() => setView('log'))"); time.sleep(0.8)
         check("outside-month flagged", js("S.mv.warning_count") >= 1, True)
         shot("8_warn")
+        # That row is an old-style N/A row: its checkbox shows, so it can be unticked.
+        js("loadEntry(S.mv.rows.find((r) => r.entry.no_travel).entry); setView('entry')"); time.sleep(0.6)
+        check("N/A checkbox shown on an N/A row", js("!!document.getElementById('f-no_travel') && document.getElementById('f-no_travel').checked"), True)
+        js("newForm(); renderEntry()"); time.sleep(0.4)
         js(f"window.pywebview.api.delete_entry({json.dumps(res['entry']['id'])}, '2026-12').then(() => loadMonth())")
         time.sleep(0.6)
     except Exception:
