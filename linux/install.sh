@@ -56,11 +56,27 @@ package_for() {
     fi
     echo "$pkg"
 }
-QTLIB="$DEST/_internal/PyQt6/Qt6"
+QT="$DEST/_internal/PyQt6/Qt6"
+# Only the files the app actually loads (not every optional part of Qt).
+scan_files() {
+    echo "$DEST/Emerge Worklog"
+    find "$DEST/_internal" -maxdepth 1 -name 'libpython*.so*'
+    find "$DEST/_internal" -path '*lib-dynload*' -name '*.so'
+    find "$DEST/_internal/PIL" -name '*.so' 2>/dev/null
+    for m in QtCore QtGui QtWidgets QtNetwork QtWebEngineCore QtWebEngineWidgets QtWebChannel QtPrintSupport; do
+        find "$DEST/_internal/PyQt6" -maxdepth 1 -name "$m.*so"
+    done
+    for m in Core Gui Widgets Network DBus OpenGL PrintSupport Qml QmlModels Quick QuickWidgets Positioning \
+             WebChannel WebEngineCore WebEngineWidgets XcbQpa WaylandClient; do
+        find "$QT/lib" "$DEST/_internal" -maxdepth 1 -name "libQt6$m.so*"
+    done
+    find "$QT/plugins/platforms" "$QT/plugins/xcbglintegrations" -name '*.so' 2>/dev/null
+    find "$QT/libexec" -name 'QtWebEngineProcess' 2>/dev/null
+}
 missing_libs="$(
-    find "$QTLIB/lib" "$QTLIB/plugins/platforms" "$QTLIB/libexec" -type f \( -name '*.so*' -o -name 'QtWebEngineProcess' \) 2>/dev/null |
-    while read -r f; do LD_LIBRARY_PATH="$QTLIB/lib:$DEST/_internal" ldd "$f" 2>/dev/null; done |
-    awk '/not found/ {print $1}' | sort -u
+    scan_files | sort -u | while read -r f; do
+        [ -f "$f" ] && LD_LIBRARY_PATH="$QT/lib:$DEST/_internal" ldd "$f" 2>/dev/null
+    done | awk '/not found/ {print $1}' | sort -u
 )"
 # Qt can show its window through X11 (xcb) or Wayland; only one is needed, so
 # don't insist on libraries used by the other.
